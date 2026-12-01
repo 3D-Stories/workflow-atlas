@@ -153,14 +153,17 @@ export class AtlasBlock extends MarkdownRenderChild {
   sizeToFrame(sheet) {
     const f = this.frame, s = this.root.style;
     if (!f) { this.mapEl.style.height = `${this.mapHeight(sheet)}px`; return; }
+    // Themes cap and centre block children with !important rules (Minimal: `.cm-content > div`
+    // gets max-width 88% and an !important margin), so these inline sizes are !important too.
     const wide = this.wideEl(), w = wide.style;
-    w.width = ''; w.marginLeft = ''; s.height = '';
+    this.clearSize();
     const fr = f.getBoundingClientRect(), natural = wide.getBoundingClientRect();
     const left = fr.left + f.clientLeft, top = fr.top + f.clientTop, vh = f.clientHeight;
     const y = this.root.getBoundingClientRect().top - top + f.scrollTop;
     const ml = parseFloat(getComputedStyle(wide).marginLeft) || 0;
-    w.width = `${f.clientWidth - 2 * GUTTER}px`;
-    w.marginLeft = `${ml + left + GUTTER - natural.left}px`;
+    w.setProperty('max-width', 'none', 'important');
+    w.setProperty('width', `${f.clientWidth - 2 * GUTTER}px`, 'important');
+    w.setProperty('margin-left', `${ml + left + GUTTER - natural.left}px`, 'important');
     s.height = `${Math.round(Math.max(MIN_H, vh - GUTTER - (y < vh / 2 ? y : GUTTER)))}px`;
   }
 
@@ -171,7 +174,7 @@ export class AtlasBlock extends MarkdownRenderChild {
   }
 
   clearSize() {
-    for (const el of new Set([this.wideEl(), this.root])) { el.style.width = ''; el.style.marginLeft = ''; }
+    for (const el of new Set([this.wideEl(), this.root])) for (const p of ['max-width', 'width', 'margin-left']) el.style.removeProperty(p);
     this.root.style.height = '';
   }
 

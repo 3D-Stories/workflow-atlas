@@ -23,6 +23,11 @@
   .markdown-source-view.mod-cm6.is-readable-line-width .cm-content { max-width: 700px; }
   .markdown-source-view.mod-cm6 .cm-content > [contenteditable=false] { contain: paint !important; }
   .markdown-source-view.mod-cm6 .cm-embed-block { position: relative; }
+  /* The Minimal theme (the owner's): it caps every block child at --max-width (88%) and centres
+     it with an !important margin. */
+  .markdown-preview-view.is-readable-line-width .markdown-preview-sizer > div,
+  .markdown-source-view.mod-cm6.is-readable-line-width .cm-contentContainer.cm-contentContainer > .cm-content > div {
+    max-width: 88%; width: 40rem; margin-inline: auto !important; }
 </style>
 <script>
   // Count document and window listeners, so a test can prove an unloaded block leaves none.
