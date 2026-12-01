@@ -877,3 +877,6 @@ html.embedded .tb-logo,
 html.embedded .tb-sub { display: none; }
 html.embedded .tb-mark { margin-bottom: 14px; }
 html.embedded .titleblock { padding: 16px 14px; }
+/* Status marks drawn from the greys keep their standalone colours: they carry meaning. */
+html.embedded .dot.idle { background: #5c6573; }   /* untested */
+html.embedded .node-dot { background: #38424f; }   /* no status; data-status rules still win */
