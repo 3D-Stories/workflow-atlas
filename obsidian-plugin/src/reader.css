@@ -1,0 +1,109 @@
+/* The body of the .atlas-reader block: scripts/build-css.mjs nests everything here under
+   .atlas-reader, after the Atlas canvas rules, so these win at equal specificity. */
+
+/* The Atlas colour names, mapped to the Obsidian theme. Status colours stay as on the
+   Atlas page: they carry meaning. */
+& {
+  --bg: var(--background-primary);
+  --panel: var(--background-secondary);
+  --panel-2: var(--background-secondary-alt, var(--background-secondary));
+  --hair: var(--background-modifier-border);
+  --edge: var(--background-modifier-border-hover, var(--background-modifier-border));
+  --ink: var(--text-normal);
+  --muted: var(--text-muted);
+  --faint: var(--text-faint);
+  --steel: #e3a648;
+  --done: #46c8a0;
+  --partial: #e3a648;
+  --todo: #6ea8e6;
+  --shared: #3fb0a0;
+  --display: var(--font-interface);
+  --body: var(--font-interface);
+  --mono: var(--font-monospace);
+
+  position: relative;
+  box-sizing: border-box;
+  display: flex; flex-direction: column;
+  margin: 0.5em 0;
+  border: 1px solid var(--hair);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--body);
+}
+
+/* Obsidian leaves scroll-past-end space under every note: half a pane in Reading view (an inline
+   padding-bottom on the sizer), about a pane in Live Preview (on .cm-content). A block that fills
+   the pane turns that space into a big scrollbar, so notes holding an atlas block drop it. */
+.markdown-preview-view:has(&) > .markdown-preview-sizer { padding-bottom: 0 !important; }
+.cm-scroller:has(&) .cm-content { padding-bottom: 0 !important; }
+
+/* The owner's ask (2026-12-01): a note holding a map does not show its own big title. The map's
+   title lives in the Atlas sheet. */
+.markdown-preview-view:has(&) .inline-title, .cm-scroller:has(&) .inline-title { display: none; }
+
+/* The three buttons, floating in the map's top right corner. */
+.ar-tools {
+  position: absolute; top: 8px; right: 8px; z-index: 5;
+  display: flex; align-items: center; gap: 6px; pointer-events: none;
+}
+.ar-tools > * { pointer-events: auto; }
+.ar-btn {
+  font-family: var(--mono); font-size: 11px; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--muted); background: var(--panel-2); border: 1px solid var(--hair);
+  border-radius: 6px; padding: 3px 9px; cursor: pointer; box-shadow: none; height: auto;
+}
+.ar-btn:hover { color: var(--ink); border-color: var(--edge); }
+.ar-btn[aria-pressed="true"] { color: var(--ink); border-color: var(--steel); }
+.ar-note { font-size: 12px; color: var(--muted); background: var(--panel); border-radius: 6px; padding: 2px 8px; }
+.ar-note:empty { display: none; }
+
+/* The map. In a note pane the view sets the block's own width and height to fill the pane,
+   and the body takes what the warning and detail strip leave. Outside a pane the view
+   sets the map's height instead. */
+.ar-warn, .ar-detail { flex: none; }
+.ar-body { display: flex; flex: 1 1 auto; min-height: 0; }
+.ar-map { position: relative; flex: 1; min-width: 0; display: flex; }
+.ar-map .canvas { flex: 1; height: 100%; }
+.ar-map .canvas:focus { outline: none; }
+.ar-map .canvas:focus-visible { outline: 2px solid var(--steel); outline-offset: -2px; }
+
+/* The outline: the sheet as a nested list, beside the map. */
+.ar-outline {
+  width: 260px; flex: none; overflow: auto; padding: 8px 6px;
+  border-left: 1px solid var(--hair); background: var(--panel); font-size: 13px;
+}
+.ar-outline ul { list-style: none; margin: 0; padding-left: 14px; }
+.ar-outline > ul { padding-left: 0; }
+.ar-outline li { margin: 1px 0; }
+.ar-outline .ar-row {
+  display: flex; gap: 6px; align-items: baseline; width: 100%; text-align: left;
+  background: none; border: 0; box-shadow: none; height: auto; padding: 2px 4px;
+  border-radius: 4px; color: var(--ink); cursor: pointer; font: inherit;
+}
+.ar-outline .ar-row:hover { background: var(--panel-2); }
+.ar-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--faint); }
+.ar-dot[data-status="done"] { background: var(--done); }
+.ar-dot[data-status="partial"] { background: var(--partial); }
+.ar-dot[data-status="todo"] { background: var(--todo); }
+
+/* The detail strip under the map: the selected box. */
+.ar-detail {
+  display: flex; gap: 14px; flex-wrap: wrap; align-items: baseline;
+  padding: 6px 10px; border-top: 1px solid var(--hair); background: var(--panel); font-size: 12.5px;
+}
+.ar-detail:empty { display: none; }
+.ar-detail .ar-k { color: var(--faint); font-family: var(--mono); font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; margin-right: 4px; }
+
+/* Error panels E1 to E4: shown inside the block instead of the map. */
+.ar-error { padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.ar-error-h { font-weight: 600; }
+.ar-error-msg { color: var(--muted); font-size: 13px; }
+.ar-error code { font-family: var(--mono); font-size: 12px; }
+.ar-error .ar-names { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* A bad read: the map keeps the last good copy, and this line says why. */
+.ar-warn { padding: 4px 10px; font-size: 12px; color: var(--partial); background: var(--panel); border-bottom: 1px solid var(--hair); }
+.ar-warn[hidden] { display: none; }
+.ar-outline[hidden] { display: none; }

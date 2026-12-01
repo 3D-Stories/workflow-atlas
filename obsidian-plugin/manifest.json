@@ -1,0 +1,9 @@
+{
+  "id": "workflow-atlas-reader",
+  "name": "Workflow Atlas Reader",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.0",
+  "description": "Shows a Workflow Atlas sheet inside a note, read-only, from the diagram file in the vault.",
+  "author": "3D Stories",
+  "isDesktopOnly": false
+}
