@@ -20,6 +20,8 @@ export class DiagramStore {
     this._debounce = null;
     this._poll = null;
     this._sig = null;
+    this._answersFailed = false;
+    this._diagramText = null;
     this._running = false;
     this._reading = null;
     this._again = false;
@@ -91,10 +93,10 @@ export class DiagramStore {
       do {
         this._again = false;
         this._sig = await this._signature();
-        const prev = this._state, next = { ...(await this._load()), loaded: true };
-        if (next.error) this._sig = null;   // a failed read is tried again at the next poll
-        if (sameFailure(prev, next)) continue;   // ...but the same failure again changes nothing on screen
-        this._state = next;
+        const prev = this._state, next = await this._load();
+        if (next.error || this._answersFailed) this._sig = null;   // retry a failed read at the next poll
+        if (prev === next || sameFailure(prev, next)) continue;
+        this._state = { ...next, loaded: true };
         for (const fn of [...this._subs]) { try { fn(this._state); } catch (e) { console.error('workflow-atlas-reader:', e); } }
       } while (this._again && this._running);
     })().finally(() => { this._reading = null; });
@@ -103,8 +105,15 @@ export class DiagramStore {
 
   async _load() {
     const prev = this._state, path = this.diagramPath;
+    const retryingAnswers = this._answersFailed;
+    this._answersFailed = false;
     let answers = null;
-    try { if (await this.adapter.exists(this.answersPath)) answers = await this.adapter.read(this.answersPath); } catch { answers = prev.answers; }   // a failed read keeps the answers already read
+    try {
+      if (await this.adapter.exists(this.answersPath)) answers = await this.adapter.read(this.answersPath);
+    } catch {
+      answers = prev.answers;
+      this._answersFailed = true;
+    }
     let text;
     try {
       if (!(await this.adapter.exists(path))) return { sheets: [], answers, error: `${path}: file not found`, path };
@@ -113,7 +122,11 @@ export class DiagramStore {
       return { sheets: prev.sheets, answers, error: `${path}: could not be read (${e && e.message})`, path };
     }
     try {
-      return { sheets: parseWorkflows(text), answers, error: null, path };
+      if ((retryingAnswers || this._answersFailed) && prev.loaded && !prev.error &&
+          text === this._diagramText && answers === prev.answers) return prev;
+      const sheets = parseWorkflows(text);
+      this._diagramText = text;
+      return { sheets, answers, error: null, path };
     } catch (e) {
       return { sheets: prev.sheets, answers, error: `${path}: ${e && e.message}`, path };
     }

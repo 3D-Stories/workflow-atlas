@@ -156,6 +156,22 @@ test('spliceBlock replaces a verified block and keeps every other line end', () 
   assert.equal(r.text, 'a\r\n```atlas\nsheet: ds-bug-fix\n```\r\nb\n');
 });
 
+test('spliceBlock compares an indented block with the rendered body', () => {
+  const info = { lineStart: 0, lineEnd: 2 };
+  const text = '  ```atlas\n  sheet: typo\n  ```\n';
+  assert.deepEqual(spliceBlock(text, info, 'sheet: fixed', 'sheet: typo\n'), {
+    text: '```atlas\nsheet: fixed\n```\n', done: true,
+  });
+
+  const changed = '  ```atlas\n   sheet: typo\n  ```\n';
+  assert.deepEqual(spliceBlock(changed, info, 'sheet: fixed', 'sheet: typo\n'), { text: changed, done: false });
+
+  const mixed = '   ```atlas\r\n sheet: typo\r\n  \tpath: parent\r\n ```\r\n';
+  assert.deepEqual(spliceBlock(mixed, { ...info, lineEnd: 3 }, 'sheet: fixed', 'sheet: typo\n path: parent\n'), {
+    text: '```atlas\r\nsheet: fixed\r\n```\r\n', done: true,
+  });
+});
+
 test('spliceBlock writes nothing when the block changed meanwhile', () => {
   const grown = 'a\n```atlas\nsheet: typo\npath: added\n```\nb\n';
   assert.deepEqual(spliceBlock(grown, { lineStart: 1, lineEnd: 3 }, 'sheet: x', 'sheet: typo'), { text: grown, done: false });

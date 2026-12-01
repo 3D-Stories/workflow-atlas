@@ -182,6 +182,34 @@ test('a file with a broken board keeps the last good sheets and says why', async
   }
 });
 
+test('a non-object board is rejected before migration can replace it', async () => {
+  const r = rig();
+  await r.store.start();
+  const lastGood = r.store.state.sheets;
+
+  r.adapter.files[PATH] = '{"sheets":[{"schema":2,"id":"s1","title":"Bad board","board":false}]}';
+  await r.store.refresh();
+
+  assert.equal(r.store.state.sheets, lastGood);
+  assert.ok(r.store.state.error.includes(PATH));
+  assert.match(r.store.state.error, /must be \{ nodes: \[\], edges: \[\] \}/);
+});
+
+test('a legacy station can loop back to itself', async () => {
+  const legacy = { id: 'retry', stations: [{ title: 'Retry', loop: { to: 0 } }] };
+  const r = rig({ [PATH]: JSON.stringify({ sheets: [legacy] }) });
+  await r.store.start();
+
+  assert.equal(r.store.state.error, null);
+  const [sheet] = r.store.state.sheets;
+  assert.equal(sheet.board.nodes[0].title, 'Retry');
+  assert.deepEqual(sheet.board.edges, [{ id: 'lp1', from: 'n1', to: 'n1', kind: 'loop', label: 'loop' }]);
+
+  r.adapter.files[PATH] = JSON.stringify({ sheets: [sheet] });
+  await r.store.refresh();
+  assert.match(r.store.state.error, /self-edge not allowed/);
+});
+
 // Review I10: a read that fails once is tried again at the next poll, even if the file did not change.
 test('a failed read is retried at the next poll', async () => {
   const r = rig();
@@ -235,4 +263,31 @@ test('a failed read of the answers file keeps the previous answers', async () =>
   r.adapter.read = async (p) => { if (p === ANSWERS) throw new Error('EBUSY'); return read(p); };
   await r.store.refresh();
   assert.equal(r.store.state.answers, '{"decisions":{"q":1}}');
+});
+
+test('polling retries failed answers reads without publishing unchanged state', async () => {
+  const initial = '{"decisions":{"s1":{"Q?":{"answer":"yes"}}}}';
+  const updated = '{"decisions":{}}';
+  const r = rig({ [PATH]: good(), [ANSWERS]: initial });
+  await r.store.start();
+  const published = [];
+  r.store.subscribe((s) => published.push(s.answers));
+  r.mtimes[ANSWERS] = 2;
+  r.adapter.files[ANSWERS] = updated;
+  const read = r.adapter.read;
+  let attempts = 0;
+  r.adapter.read = async (p) => {
+    if (p === ANSWERS && ++attempts <= 2) throw new Error('EBUSY');
+    return read(p);
+  };
+
+  await r.advance(3000);
+  assert.equal(r.store.state.answers, initial);
+  await r.advance(3000);
+  assert.equal(r.store.state.answers, initial);
+  await r.advance(3000);
+  assert.equal(r.store.state.answers, updated);
+  await r.advance(6000);
+  assert.equal(attempts, 3);
+  assert.deepEqual(published, [updated]);
 });

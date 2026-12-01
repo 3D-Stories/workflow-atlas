@@ -1076,7 +1076,10 @@ export function createCanvas(viewportEl, opts = {}) {
   // at removed elements. A pan only moves the camera, so it carries on.
   function dropStaleGesture() {
     hideCtx();                                   // a menu item would act on a removed box
-    pendingAgain = (mode === null && pending && pending.node && pending.boardEl._path) ? { path: pending.boardEl._path, id: pending.node.id } : null;
+    if (mode !== null) pendingAgain = null;
+    else if (pending && pending.node && pending.boardEl._path) {
+      pendingAgain = { path: pending.boardEl._path, id: pending.node.id };
+    }
     if (mode !== 'pan') {
       if (connect && connect.pathEl) connect.pathEl.remove();
       if (marqueeEl) marqueeEl.style.display = 'none';

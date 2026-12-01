@@ -11,9 +11,20 @@ function lines(text) {
   while ((m = re.exec(text)) && m[0] !== '') out.push([m[1], m[2]]);
   return out;
 }
-const fenceOf = (line) => { const m = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/); return m ? { mark: m[1], info: m[2].trim() } : null; };
+const fenceOf = (line) => {
+  const m = line.match(/^( {0,3})(`{3,}|~{3,})(.*)$/);
+  return m ? { indent: m[1].length, mark: m[2], info: m[3].trim() } : null;
+};
 // A closing fence is fence marks followed only by spaces or tabs (CommonMark), never by a no-break space.
 const closes = (line, open) => { const m = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/); return !!m && m[1][0] === open.mark[0] && m[1].length >= open.mark.length; };
+
+function stripFenceIndent(line, indent) {
+  let spaces = 0;
+  while (spaces < indent && line[spaces] === ' ') spaces++;
+  // The opening fence uses at most three spaces, so a tab here reaches column four.
+  if (spaces < indent && line[spaces] === '\t') return ' '.repeat(4 - indent) + line.slice(spaces + 1);
+  return line.slice(spaces);
+}
 
 export function toBlocks(text) {
   let count = 0, open = null;
@@ -88,7 +99,7 @@ export function spliceBlock(text, info, body, expected) {
   let outer = null;   // a fence still open above the block makes it an example, not a block
   for (const [l] of all.slice(0, a)) { if (outer) { if (closes(l, outer)) outer = null; } else outer = fenceOf(l); }
   const ok = !outer && open && open.info === 'atlas' && b > a && b < all.length && closes(all[b][0], open) &&
-    same(trimEnd(all.slice(a + 1, b).map(([l]) => l)), trimEnd(String(expected).split(/\r?\n/)));
+    same(trimEnd(all.slice(a + 1, b).map(([l]) => stripFenceIndent(l, open.indent))), trimEnd(String(expected).split(/\r?\n/)));
   if (!ok) return { text, done: false };
   const nl = all[a][1] || '\n';
   const block = ['```atlas', ...body.split('\n'), '```'].join(nl) + all[b][1];

@@ -6,12 +6,18 @@ import { validateBoard } from '../../shared/board.js';
 export function parseWorkflows(text) {
   const data = JSON.parse(text);
   if (!data || !Array.isArray(data.sheets)) throw new Error('The diagram file has no "sheets" list.');
-  const sheets = data.sheets.map((s) => migrateSheet(structuredClone(s)));
-  sheets.forEach((s, i) => {
+  return data.sheets.map((s, i) => {
     if (!s || typeof s !== 'object' || typeof s.id !== 'string') throw new Error(`Sheet ${i + 1} has no id.`);
-    validateBoard(s.board, s.id);   // the check the Atlas server runs on every save
+    const copy = structuredClone(s), board = copy.board;
+    if (board != null) validateBoard(board, s.id);
+    const migrated = migrateSheet(copy);
+    if (migrated.board !== board) {
+      // Legacy station loops can target themselves. Keep them in the migrated board.
+      const edges = migrated.board.edges.filter((e) => e.kind !== 'loop' || e.from !== e.to);
+      validateBoard({ ...migrated.board, edges }, s.id);
+    }
+    return migrated;
   });
-  return sheets;
 }
 
 export const findSheet = (sheets, id) => sheets.find((s) => s && s.id === id) || null;
