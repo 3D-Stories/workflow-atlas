@@ -52,6 +52,7 @@ export class AtlasBlock extends MarkdownRenderChild {
   }
 
   onunload() {
+    this.clearSize();   // the Live Preview widget belongs to Obsidian: leave it as it was
     this.destroyMap();
     if (this.unsub) { this.unsub(); this.unsub = null; }
     this.plugin.blocks.delete(this);
@@ -146,16 +147,32 @@ export class AtlasBlock extends MarkdownRenderChild {
   // The owner's ask (2026-12-01): the block fills the note pane edge to edge, not the readable
   // text column. A block in the top half of the pane reaches the pane's bottom; one lower down
   // is as tall as the pane. Outside a note pane it keeps the sheet's own height.
+  // In Live Preview the block sits in a widget that Obsidian paints with `contain: paint`, which
+  // clips anything drawn outside the widget's box. So there the widget itself is widened, as
+  // Obsidian does for its own Bases embeds. In Reading view the block itself is.
   sizeToFrame(sheet) {
     const f = this.frame, s = this.root.style;
     if (!f) { this.mapEl.style.height = `${this.mapHeight(sheet)}px`; return; }
-    s.width = ''; s.marginLeft = ''; s.height = '';
-    const fr = f.getBoundingClientRect(), host = this.containerEl.getBoundingClientRect();
+    const wide = this.wideEl(), w = wide.style;
+    w.width = ''; w.marginLeft = ''; s.height = '';
+    const fr = f.getBoundingClientRect(), natural = wide.getBoundingClientRect();
     const left = fr.left + f.clientLeft, top = fr.top + f.clientTop, vh = f.clientHeight;
     const y = this.root.getBoundingClientRect().top - top + f.scrollTop;
-    s.width = `${f.clientWidth - 2 * GUTTER}px`;
-    s.marginLeft = `${left + GUTTER - host.left}px`;
+    const ml = parseFloat(getComputedStyle(wide).marginLeft) || 0;
+    w.width = `${f.clientWidth - 2 * GUTTER}px`;
+    w.marginLeft = `${ml + left + GUTTER - natural.left}px`;
     s.height = `${Math.round(Math.max(MIN_H, vh - GUTTER - (y < vh / 2 ? y : GUTTER)))}px`;
+  }
+
+  // The element that is widened: the Live Preview widget, else the block.
+  wideEl() {
+    const widget = this.containerEl.closest('.cm-embed-block');
+    return widget && this.frame && this.frame.contains(widget) ? widget : this.root;
+  }
+
+  clearSize() {
+    for (const el of new Set([this.wideEl(), this.root])) { el.style.width = ''; el.style.marginLeft = ''; }
+    this.root.style.height = '';
   }
 
   // Reading view scrolls .markdown-preview-view, Live Preview scrolls .cm-scroller. When the
@@ -288,9 +305,8 @@ export class AtlasBlock extends MarkdownRenderChild {
   /* ---------- errors E1 to E3 (E4 is the bar note above) ---------- */
 
   showError(title, message, actions) {
+    this.clearSize();   // an error panel stays in the text column
     this.destroyMap();
-    const s = this.root.style;
-    s.width = ''; s.marginLeft = ''; s.height = '';   // an error panel stays in the text column
     const box = h('div', 'ar-error');
     box.append(h('div', 'ar-error-h', title), h('div', 'ar-error-msg', message));
     for (const a of actions) box.appendChild(a);

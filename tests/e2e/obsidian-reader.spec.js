@@ -266,4 +266,20 @@ test.describe('Obsidian reader fills the pane', () => {
     near(after.height, before.height);
     expect(out.y + out.height).toBeLessThanOrEqual(after.y + after.height + 1);
   });
+
+  test('in Live Preview the block spans the pane and is not clipped to the text column', async ({ page }) => {
+    await open(page);
+    await page.locator('#lp').scrollIntoViewIfNeeded();
+    const f = await page.evaluate(() => {
+      const el = document.getElementById('lp'), r = el.getBoundingClientRect();
+      return { left: r.left + el.clientLeft, width: el.clientWidth };
+    });
+    const r = await rootBox(page, 'block-e');
+    near(r.x, f.left + GUTTER);
+    near(r.width, f.width - 2 * GUTTER);
+    // The bar's left end and the map's right end are drawn, not clipped away.
+    const hit = (x, y) => page.evaluate(([px, py]) => !!document.elementFromPoint(px, py)?.closest('#block-e .atlas-reader'), [x, y]);
+    expect(await hit(r.x + 8, r.y + 12)).toBe(true);
+    expect(await hit(r.x + r.width - 8, r.y + r.height / 2)).toBe(true);
+  });
 });
