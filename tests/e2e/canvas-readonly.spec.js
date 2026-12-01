@@ -23,10 +23,10 @@ const SHEET = {
   },
 };
 
-async function mount(page, { readOnly = true, trackListeners = false } = {}) {
+async function mount(page, { readOnly = true, trackListeners = false, sheet = SHEET, sheets = {} } = {}) {
   await page.route('**/__blank.html', (r) => r.fulfill({ contentType: 'text/html', body: BLANK }));
   await page.goto('/__blank.html');
-  await page.evaluate(async ({ sheet, readOnly, trackListeners }) => {
+  await page.evaluate(async ({ sheet, readOnly, trackListeners, sheets }) => {
     if (trackListeners) {
       window.__live = new Map();
       for (const [name, target] of [['document', document], ['window', window]]) {
@@ -45,9 +45,10 @@ async function mount(page, { readOnly = true, trackListeners = false } = {}) {
     host.appendChild(world);
     document.body.appendChild(host);
     window.__changes = 0;
-    window.__c = createCanvas(host, { readOnly, onChange: () => { window.__changes++; } });
+    window.__sheets = sheets;
+    window.__c = createCanvas(host, { readOnly, onChange: () => { window.__changes++; }, resolveSheet: (id) => window.__sheets[id] || null });
     window.__c.load(JSON.parse(JSON.stringify(sheet)));
-  }, { sheet: SHEET, readOnly, trackListeners });
+  }, { sheet, readOnly, trackListeners, sheets });
   await page.waitForFunction(() => window.__c._settled() && document.querySelectorAll('.node').length > 0);
 }
 
@@ -155,5 +156,58 @@ test.describe('canvas readOnly', () => {
     expect(await page.evaluate(() => [...window.__live.keys()])).toEqual([]);
     expect(await page.evaluate(() => window.__c._settled())).toBe(true);
     expect(await page.locator('.node').count()).toBe(0);
+  });
+
+  // Review I1: fitting a card to its text is drawing, not an edit, so readOnly never reports it.
+  test('readOnly: a card that grows to fit its text does not fire onChange', async ({ page }) => {
+    const sheet = JSON.parse(JSON.stringify(SHEET));
+    sheet.board.nodes[1].sub = 'A long subtitle that wraps over many lines. '.repeat(12);
+    await mount(page, { sheet });
+    await page.waitForFunction(() => window.__c._settled());
+    const tier = await page.evaluate(() => [...document.querySelectorAll('.node')].find((e) => e._node && e._node.id === 'n2').dataset.lod);
+    expect(tier).toBe('card');
+    const h = await page.evaluate(() => [...document.querySelectorAll('.node')].find((e) => e._node && e._node.id === 'n2')._node.h);
+    expect(h).toBeGreaterThan(96);   // the card did grow to fit, so the fitter ran
+    expect(await page.evaluate(() => window.__changes)).toBe(0);
+  });
+
+  // Review I2: the selection inside a mounted sheet survives a reload with fresh copies of both sheets.
+  test('reload keeps a selection inside a mounted sheet', async ({ page }) => {
+    const shared = { id: 'shared', title: 'Shared', board: { nodes: [
+      { id: 's1', x: 0, y: 0, w: 240, h: 96, title: 'Shared one', status: 'todo' },
+      { id: 's2', x: 320, y: 0, w: 240, h: 96, title: 'Shared two', status: 'done' },
+    ], edges: [] } };
+    const sheet = { id: 'host', title: 'Host', board: { nodes: [
+      { id: 'm', x: 0, y: 0, w: 240, h: 96, title: 'Mount', status: 'todo', boardRef: 'shared' },
+    ], edges: [] } };
+    await mount(page, { sheet, sheets: { shared } });
+    await page.evaluate(() => window.__c.focusPath(['m']));
+    await page.waitForFunction(() => window.__c._settled() && [...document.querySelectorAll('.node')].some((e) => e._node && e._node.id === 's2'));
+    const c = await center(page, 'Shared two');
+    await page.mouse.click(c.x, c.y);
+    expect(await page.evaluate(() => window.__c.getSelection().node.id)).toBe('s2');
+    await page.evaluate(({ sheet, shared }) => {
+      const s2 = JSON.parse(JSON.stringify(shared)); s2.title = 'Shared renamed';
+      window.__sheets = { shared: s2 };
+      window.__c.reload(JSON.parse(JSON.stringify(sheet)));
+    }, { sheet, shared });
+    await page.waitForFunction(() => window.__c._settled());
+    expect(await page.evaluate(() => window.__c.getNav().path)).toEqual(['m']);
+    expect(await page.evaluate(() => { const s = window.__c.getSelection(); return s && s.node.id; })).toBe('s2');
+  });
+
+  // Review I3: a reload between pointer-down and pointer-up must not throw.
+  test('a reload during a click does not throw on pointer-up', async ({ page }) => {
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await mount(page);
+    const c = await center(page, 'Second');
+    await page.mouse.move(c.x, c.y); await page.mouse.down();
+    await page.evaluate((sheet) => window.__c.reload(JSON.parse(JSON.stringify(sheet))), SHEET);
+    await page.waitForFunction(() => window.__c._settled());
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+    expect(errors).toEqual([]);
+    expect(await page.evaluate(() => window.__changes)).toBe(0);
   });
 });

@@ -129,6 +129,7 @@ export function createCanvas(viewportEl, opts = {}) {
     const bbox = bboxOf(board);
     boardEl._board = board; boardEl._eff = eff; boardEl._ox = ox; boardEl._oy = oy; boardEl._bw = bbox.w; boardEl._bh = bbox.h;
     boardEl._readonly = !!readonly;
+    boardEl._path = path;               // id path from the sheet root, so a selection can be found again after a reload
     if (boardEl._lastBW !== bbox.w || boardEl._lastBH !== bbox.h) {
       boardEl.style.width = bbox.w + 'px'; boardEl.style.height = bbox.h + 'px';
       boardEl._lastBW = bbox.w; boardEl._lastBH = bbox.h;
@@ -203,7 +204,8 @@ export function createCanvas(viewportEl, opts = {}) {
       node.h = needed;
       el.style.height = needed + 'px'; el._lh = needed;
       invalidateBBox(el.parentElement._board);          // bbox + edges depend on node.h
-      onChange(active.id); requestRender();
+      if (!readOnly) onChange(active.id);           // a read-only map fits the card on screen but never reports it
+      requestRender();
     }
   }
 
@@ -379,10 +381,10 @@ export function createCanvas(viewportEl, opts = {}) {
   }
 
   /* ---------- selection ---------- */
-  function selectNodeKnown(node, board) { selset = null; selection = { kind: 'node', node, board }; onSelect(selection); requestRender(); }
+  function selectNodeKnown(node, board, path) { selset = null; selection = { kind: 'node', node, board, path: path || idPathOfBoard(active.board, board) }; onSelect(selection); requestRender(); }
   function selectNode(node, nodeEl) {
     const board = (nodeEl ? nodeEl.parentElement._board : (nodeElFor(node) || {}).parentElement && nodeElFor(node).parentElement._board) || activeBoardElForNode(node);
-    selectNodeKnown(node, board);
+    selectNodeKnown(node, board, nodeEl && nodeEl.parentElement._path);
   }
   function activeBoardElForNode(node) { const el = nodeElFor(node); return el ? el.parentElement._board : active.board; }
   function selectEdge(pathEl) {
@@ -1058,6 +1060,16 @@ export function createCanvas(viewportEl, opts = {}) {
     }
     return null;
   }
+  // A reload rebuilds the DOM, so a press or drag that started before it must not keep pointing
+  // at removed elements. A pan only moves the camera, so it carries on.
+  function dropStaleGesture() {
+    if (mode !== 'pan') {
+      if (connect && connect.pathEl) connect.pathEl.remove();
+      if (marqueeEl) marqueeEl.style.display = 'none';
+      hideGuides(); mode = null;
+    }
+    pending = null; connect = null; resize = null; pendingEdge = null;
+  }
   // Swap in a fresh copy of the same sheet (the file changed on disk) without moving the view:
   // the camera, the focus path and the selected node survive when they still exist. Never
   // reports a change, because nothing the user did changed the sheet.
@@ -1066,9 +1078,10 @@ export function createCanvas(viewportEl, opts = {}) {
     const cam0 = { ...cam }, focus0 = focusPath.slice();
     let sel = null;
     if (selection && selection.kind === 'node') {
-      const p = idPathOfBoard(active.board, selection.board);
+      const p = selection.path || idPathOfBoard(active.board, selection.board);
       if (p) sel = { path: p, id: selection.node.id };
     }
+    dropStaleGesture();
     active = sheet; selection = null; selset = null;
     normalizeBoards(sheet.board);
     if (tween) { cancelAnimationFrame(tween); tween = null; }
@@ -1081,7 +1094,7 @@ export function createCanvas(viewportEl, opts = {}) {
       board = n ? boardOf(n) : null;
     }
     const node = sel && board && (board.nodes || []).find((x) => x && x.id === sel.id);
-    if (node) selectNodeKnown(node, board); else onSelect(null);
+    if (node) selectNodeKnown(node, board, sel.path); else onSelect(null);
     requestRender();
   }
   function setEditing(b) { if (readOnly || editing === b) return; editing = b; viewportEl.classList.toggle('editing', b); onEditingChange(b); requestRender(); }
