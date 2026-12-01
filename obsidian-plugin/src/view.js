@@ -16,15 +16,6 @@ const STATUS = { done: 'Done', partial: 'In progress', todo: 'To do' };
 const MIN_H = 240;
 const GUTTER = 12;   // the gap between a block and the edges of its note pane
 
-function countStatuses(board, acc = { done: 0, partial: 0, todo: 0 }) {
-  for (const n of (board && board.nodes) || []) {
-    if (!n) continue;
-    if (n.status in acc) acc[n.status]++;
-    if (n.board) countStatuses(n.board, acc);
-  }
-  return acc;
-}
-
 export class AtlasBlock extends MarkdownRenderChild {
   constructor(containerEl, source, plugin, ctx) {
     super(containerEl);
@@ -89,20 +80,20 @@ export class AtlasBlock extends MarkdownRenderChild {
     const key = `${sheet.id}|${path.join('/')}`;
     if (this.canvas && this.mapKey === key) {
       this.canvas.reload(sheet);
-      this.fillBar(sheet, warning);
+      this.fillInfo(sheet, warning);
       if (this.outlineOpen) this.fillOutline(sheet);
       return;
     }
     this.destroyMap();
     this.mapKey = key;
     this.root.replaceChildren();
-    this.bar = h('div', 'ar-bar');
-    this.titleEl = h('span', 'ar-title');
-    this.countsEl = h('span', 'ar-counts');
+    // No title bar (the owner, 2026-12-01: the title lives in the Atlas sheet). The buttons
+    // float in the map's top right corner, with the Open in Atlas note beside them.
     this.noteEl = h('span', 'ar-note');
     this.outlineBtn = button('Outline', () => this.toggleOutline());
     this.outlineBtn.setAttribute('aria-pressed', String(this.outlineOpen));
-    this.bar.append(this.titleEl, this.countsEl, h('span', 'ar-spacer'), this.noteEl,
+    const tools = h('div', 'ar-tools');
+    tools.append(this.noteEl,
       button('Fit', () => { if (this.canvas) { this.canvas.fit(); this.userMoved = false; } }), this.outlineBtn,
       button('Open in Atlas', () => this.openInAtlas()));
     this.warnEl = h('div', 'ar-warn');
@@ -110,13 +101,13 @@ export class AtlasBlock extends MarkdownRenderChild {
     this.mapEl = h('div', 'ar-map');
     this.viewport = h('div', 'canvas');
     this.viewport.appendChild(h('div', 'world'));
-    this.mapEl.appendChild(this.viewport);
+    this.mapEl.append(this.viewport, tools);
     this.outlineEl = h('div', 'ar-outline');
     this.outlineEl.hidden = !this.outlineOpen;
     body.append(this.mapEl, this.outlineEl);
     this.detailEl = h('div', 'ar-detail');
-    this.root.append(this.bar, this.warnEl, body, this.detailEl);
-    this.fillBar(sheet, warning);
+    this.root.append(this.warnEl, body, this.detailEl);
+    this.fillInfo(sheet, warning);
     if (this.outlineOpen) this.fillOutline(sheet);
     this.whenSized(() => {
       this.watchFrame();
@@ -164,7 +155,13 @@ export class AtlasBlock extends MarkdownRenderChild {
     w.setProperty('max-width', 'none', 'important');
     w.setProperty('width', `${f.clientWidth - 2 * GUTTER}px`, 'important');
     w.setProperty('margin-left', `${ml + left + GUTTER - natural.left}px`, 'important');
-    s.height = `${Math.round(Math.max(MIN_H, vh - GUTTER - (y < vh / 2 ? y : GUTTER)))}px`;
+    const nearTop = y < vh / 2;
+    let height = Math.round(Math.max(MIN_H, vh - GUTTER - (nearTop ? y : GUTTER)));
+    s.height = `${height}px`;
+    // A block near the top also takes in a little space after it (a last empty line, the pane's
+    // bottom margin), so a note that is just the block fits the pane and does not scroll.
+    const over = f.scrollHeight - f.clientHeight;
+    if (nearTop && over > 0 && over <= vh / 4) { height = Math.max(MIN_H, height - over); s.height = `${height}px`; }
   }
 
   // The element that is widened: the Live Preview widget, else the block.
@@ -210,10 +207,9 @@ export class AtlasBlock extends MarkdownRenderChild {
     this.mapKey = null;
   }
 
-  fillBar(sheet, warning) {
-    this.titleEl.textContent = sheet.title || sheet.id;
-    const c = countStatuses(sheet.board);
-    this.countsEl.replaceChildren(h('span', 'done', `${c.done} done`), h('span', 'partial', `${c.partial} in progress`), h('span', 'todo', `${c.todo} to do`));
+  // The sheet's title names the block for screen readers. Nothing shows it on screen.
+  fillInfo(sheet, warning) {
+    this.root.setAttribute('aria-label', sheet.title || sheet.id);
     this.warnEl.textContent = warning ? `Showing the last good copy. ${warning}` : '';
     this.warnEl.hidden = !warning;
   }

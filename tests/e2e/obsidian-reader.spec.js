@@ -31,8 +31,8 @@ const noteTop = (page) => page.evaluate(() => document.getElementById('note').sc
 test.describe('Obsidian reader', () => {
   test('each block draws its own sheet', async ({ page }) => {
     await open(page);
-    await expect(page.locator('#block-a .ar-title')).toHaveText('Bug fix');
-    await expect(page.locator('#block-b .ar-title')).toHaveText('Proof ladder');
+    await expect(page.locator('#block-a .atlas-reader')).toHaveAttribute('aria-label', 'Bug fix');
+    await expect(page.locator('#block-b .atlas-reader')).toHaveAttribute('aria-label', 'Proof ladder');
     await expect(page.locator('#block-a .node', { hasText: 'Find the cause' })).toHaveCount(1);
     await expect(page.locator('#block-b .node', { hasText: 'Live check' })).toHaveCount(1);
     await expect(page.locator('#block-b .node', { hasText: 'Find the cause' })).toHaveCount(0);
@@ -138,10 +138,10 @@ test.describe('Obsidian reader', () => {
       plugin.settings.diagramPath = 'old/workflows.json'; plugin.resetStore();
       plugin.settings.diagramPath = 'new/workflows.json'; plugin.resetStore();
     });
-    await expect(page.locator('#block-a .ar-title')).toHaveText('New title');
+    await expect(page.locator('#block-a .atlas-reader')).toHaveAttribute('aria-label', 'New title');
     await page.evaluate(() => window.__release());
     await page.waitForTimeout(300);
-    await expect(page.locator('#block-a .ar-title')).toHaveText('New title');
+    await expect(page.locator('#block-a .atlas-reader')).toHaveAttribute('aria-label', 'New title');
   });
 
   test('a mistyped sheet shows E1 with a close name', async ({ page }) => {
@@ -281,5 +281,31 @@ test.describe('Obsidian reader fills the pane', () => {
     const hit = (x, y) => page.evaluate(([px, py]) => !!document.elementFromPoint(px, py)?.closest('#block-e .atlas-reader'), [x, y]);
     expect(await hit(r.x + 8, r.y + 12)).toBe(true);
     expect(await hit(r.x + r.width - 8, r.y + r.height / 2)).toBe(true);
+  });
+
+  // The owner's ask (2026-12-01): no title bar, the title lives in the Atlas sheet itself.
+  test('the block has no title bar, and its buttons float on the map', async ({ page }) => {
+    await open(page);
+    await expect(page.locator('#block-a .ar-bar, #block-a .ar-title, #block-a .ar-counts')).toHaveCount(0);
+    const map = await page.locator('#block-a .canvas').boundingBox();
+    const r = await rootBox(page, 'block-a');
+    near(map.y, r.y + 1);   // the map starts at the top of the block, inside its border
+    for (const name of ['Fit', 'Outline', 'Open in Atlas']) {
+      const b = await page.locator('#block-a .ar-btn', { hasText: name }).boundingBox();
+      expect(b.y).toBeGreaterThanOrEqual(map.y);
+      expect(b.x + b.width).toBeLessThanOrEqual(map.x + map.width);
+    }
+    await page.locator('#block-a .ar-btn', { hasText: 'Fit' }).click();   // still clickable over the map
+  });
+
+  test('a note holding only a block does not scroll, in either view', async ({ page }) => {
+    await open(page);
+    for (const id of ['solo', 'lp']) {
+      const over = await page.evaluate((i) => { const f = document.getElementById(i); return f.scrollHeight - f.clientHeight; }, id);
+      expect(over, id).toBeLessThanOrEqual(0);
+    }
+    const f = await page.evaluate(() => { const el = document.getElementById('solo'); return el.clientHeight; });
+    const r = await rootBox(page, 'block-f');
+    expect(r.height).toBeGreaterThan(f * 0.6);   // it still fills most of the pane
   });
 });
