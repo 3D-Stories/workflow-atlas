@@ -45,9 +45,12 @@ function validateStation(station, where) {
 export function parseWorkflows(text) {
   const data = JSON.parse(text);
   if (!data || !Array.isArray(data.sheets)) throw new Error('The diagram file has no "sheets" list.');
+  const ids = new Set();
   return data.sheets.map((sheet, i) => {
     if (!sheet || typeof sheet !== 'object' || Array.isArray(sheet)) throw new Error(`Sheet ${i + 1} must be an object.`);
     if (typeof sheet.id !== 'string') throw new Error(`Sheet ${i + 1} has no id.`);
+    if (ids.has(sheet.id)) throw new Error(`duplicate sheet id: ${sheet.id} — sheet ids must be unique`);
+    ids.add(sheet.id);
     if (sheet.stations != null && !Array.isArray(sheet.stations)) {
       throw new Error('sheet.stations must be an array');
     }

@@ -89,6 +89,24 @@ test('bad JSON keeps the last good sheets and names the path and error', async (
   assert.ok(seen.length >= 2, 'subscribers hear about the error');
 });
 
+test('duplicate sheet ids keep the last good sheets and name the path and id', async () => {
+  const r = rig();
+  await r.store.start();
+  const lastGood = r.store.state.sheets;
+  const [sheet] = JSON.parse(good()).sheets;
+  r.adapter.files[PATH] = JSON.stringify({ sheets: [{ ...sheet, title: 'Wrong map' }, { ...sheet, title: 'Intended map' }] });
+  r.vaultEvents.emit('modify', { path: PATH });
+  await r.advance(300);
+
+  assert.equal(r.store.state.sheets, lastGood);
+  assert.equal(r.store.state.error, `${PATH}: duplicate sheet id: s1 — sheet ids must be unique`);
+
+  r.adapter.files[PATH] = good('Recovered');
+  await r.store.refresh();
+  assert.equal(r.store.state.error, null);
+  assert.equal(r.store.state.sheets[0].title, 'Recovered');
+});
+
 test('a missing file names the path and leaves no sheets', async () => {
   const r = rig({});
   await r.store.start();

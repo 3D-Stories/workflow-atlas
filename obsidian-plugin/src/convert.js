@@ -12,12 +12,65 @@ function lines(text) {
   return out;
 }
 const fenceOf = (line) => {
-  const m = line.match(/^( {0,3})(`{3,}|~{3,})(.*)$/);
+  const m = line.match(/^( {0,3})(`{3,}|~{3,})([^\r\n]*)$/);
   if (!m || (m[2][0] === '`' && m[3].includes('`'))) return null;
   return { indent: m[1].length, mark: m[2], info: m[3].trim() };
 };
 // A closing fence is fence marks followed only by spaces or tabs (CommonMark), never by a no-break space.
 const closes = (line, open) => { const m = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/); return !!m && m[1][0] === open.mark[0] && m[1].length >= open.mark.length; };
+
+const listItem = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/;
+const containerPrefix = /^[ \t]*(?:(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t]))[ \t]*)+/;
+const deepFence = /^(?: {4}| {0,3}\t)[ \t]*(?:`{3,}|~{3,})/;
+const blankLine = /^[ \t]*$/;
+
+// Yield prose lines and complete fences while their boundaries are known. An apparent
+// closer in a list, quote or HTML block could actually open a fence in the next block.
+// Leave the rest of the note alone as soon as that distinction is uncertain.
+function* editableSpans(all) {
+  let open = null, listSeen = false, iframeHtml = false;
+  for (let i = 0; i < all.length; i++) {
+    const line = all[i][0];
+    if (open) {
+      if (open.inList && (deepFence.test(line) ||
+          (!blankLine.test(line) && !line.startsWith(' '.repeat(open.indent))))) return;
+      if (closes(line, open)) {
+        yield { start: open.start, end: i, fence: open };
+        open = null;
+      }
+      continue;
+    }
+    const prefix = line.match(containerPrefix);
+    if (deepFence.test(line) || (prefix && /^(?:`{3,}|~{3,})/.test(line.slice(prefix[0].length)))) return;
+    const fence = fenceOf(line);
+    if (fence) {
+      if (iframeHtml) return;
+      open = { ...fence, start: i, inList: listSeen && fence.indent >= 2 };
+      continue;
+    }
+    if (IFRAME_RE.test(line)) iframeHtml = true;
+    else if (/^[ \t]*<(?:[!?]|\/?[a-z])/i.test(line)) return;
+    else if (blankLine.test(line)) iframeHtml = false;
+    listSeen ||= listItem.test(line);
+    yield { start: i, end: i, fence: null };
+  }
+}
+
+const lineText = ([line, end]) => line + end;
+
+function rewrite(text, replacementFor) {
+  const all = lines(text), out = [];
+  let count = 0, cursor = 0;
+  for (const span of editableSpans(all)) {
+    const replacement = replacementFor(all, span);
+    if (replacement == null) continue;
+    out.push(all.slice(cursor, span.start).map(lineText).join(''), replacement);
+    cursor = span.end + 1;
+    count++;
+  }
+  out.push(all.slice(cursor).map(lineText).join(''));
+  return { text: out.join(''), count };
+}
 
 function stripFenceIndent(line, indent) {
   let spaces = 0;
@@ -28,42 +81,24 @@ function stripFenceIndent(line, indent) {
 }
 
 export function toBlocks(text) {
-  let count = 0, open = null;
-  const out = [];
-  for (const [line, end] of lines(text)) {
-    if (open) { out.push(line + end); if (closes(line, open)) open = null; continue; }
-    const f = fenceOf(line);
-    if (f) { open = f; out.push(line + end); continue; }
+  return rewrite(text, (all, { start, fence }) => {
+    if (fence) return null;
+    const [line, end] = all[start];
     const m = line.match(IFRAME_RE);
-    if (!m) { out.push(line + end); continue; }
+    if (!m) return null;
     const path = m[2] ? m[2].slice(1).split('/') : [];
     const nl = end || '\n';
     const body = [`sheet: ${m[1]}`, ...(path.length ? [`path: ${path.join('/')}`] : [])];
-    out.push(['```atlas', ...body, '```'].join(nl) + end);
-    count++;
-  }
-  return { text: out.join(''), count };
+    return ['```atlas', ...body, '```'].join(nl) + end;
+  });
 }
 
 export function toIframes(text) {
-  const all = lines(text), out = [];
-  let count = 0;
-  for (let i = 0; i < all.length; i++) {
-    const [line, end] = all[i];
-    const f = fenceOf(line);
-    if (!f) { out.push(line + end); continue; }
-    let j = i + 1;
-    while (j < all.length && !closes(all[j][0], f)) j++;
-    const block = all.slice(i, Math.min(j + 1, all.length));
-    if (f.info === 'atlas' && j < all.length) {
-      const body = all.slice(i + 1, j).map(([l]) => l);
-      const parsed = parseBody(body);
-      if (parsed) { out.push(iframeLine(parsed.sheet, parsed.path) + all[j][1]); count++; i = j; continue; }
-    }
-    out.push(block.map(([l, e]) => l + e).join(''));
-    i = j;
-  }
-  return { text: out.join(''), count };
+  return rewrite(text, (all, { start, end, fence }) => {
+    if (fence?.info !== 'atlas') return null;
+    const parsed = parseBody(all.slice(start + 1, end).map(([line]) => line));
+    return parsed ? iframeLine(parsed.sheet, parsed.path) + all[end][1] : null;
+  });
 }
 
 // Only the two lines toBlocks writes are turned back; anything else stays a block.
@@ -94,15 +129,19 @@ export function noteAllowed(notePath, diagramPath) {
 // keeps the line ends of every other line.
 export function spliceBlock(text, info, body, expected) {
   const all = lines(text), { lineStart: a, lineEnd: b } = info;
-  const open = all[a] && fenceOf(all[a][0]);
+  let open = null;
+  for (const { start, end, fence } of editableSpans(all)) {
+    if (end < a) continue;
+    if (start === a && end === b) open = fence;
+    break;
+  }
   const same = (x, y) => x.length === y.length && x.every((l, i) => l === y[i]);
   const trimEnd = (ls) => { const c = ls.slice(); while (c.length && c[c.length - 1] === '') c.pop(); return c; };
-  let outer = null;   // a fence still open above the block makes it an example, not a block
-  for (const [l] of all.slice(0, a)) { if (outer) { if (closes(l, outer)) outer = null; } else outer = fenceOf(l); }
-  const ok = !outer && open && open.info === 'atlas' && b > a && b < all.length && closes(all[b][0], open) &&
+  const ok = open && open.info === 'atlas' &&
     same(trimEnd(all.slice(a + 1, b).map(([l]) => stripFenceIndent(l, open.indent))), trimEnd(String(expected).split(/\r?\n/)));
   if (!ok) return { text, done: false };
   const nl = all[a][1] || '\n';
-  const block = ['```atlas', ...body.split('\n'), '```'].join(nl) + all[b][1];
+  const indent = ' '.repeat(open.indent);
+  const block = ['```atlas', ...body.split('\n'), '```'].map((line) => indent + line).join(nl) + all[b][1];
   return { text: all.slice(0, a).map(([l, e]) => l + e).join('') + block + all.slice(b + 1).map(([l, e]) => l + e).join(''), done: true };
 }

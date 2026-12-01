@@ -139,6 +139,29 @@ test('toBlocks preserves a fenced iframe example after a backtick code span', ()
   assert.deepEqual(toBlocks(text), { text, count: 0 });
 });
 
+for (const [name, prefix] of [
+  ['a list-item fence', ['- ```js', '  code', '  ```', '']],
+  ['a list continuation fence that ends at a dedent', ['1. Workflows', '   ```js', '   code']],
+  ['a fence past column three in a list', ['- Workflows', '    ```js', '    code', '  ```', '']],
+  ['a fence-like line in raw HTML', ['<div>', '```js', '']],
+]) {
+  test(`toBlocks leaves a fenced iframe example after ${name}`, () => {
+    const iframe = '<iframe src="http://localhost:5174/index.html?p=workflows#s" width="100%" height="640"></iframe>';
+    const text = [...prefix, '```', iframe, '```', ''].join('\n');
+    assert.deepEqual(toBlocks(text), { text, count: 0 });
+  });
+}
+
+test('spliceBlock leaves a fenced atlas example after a list-item fence', () => {
+  const text = ['- ```js', '  code', '  ```', '', '````', '```atlas', 'sheet: typo', '```', '````', ''].join('\n');
+  assert.deepEqual(spliceBlock(text, { lineStart: 5, lineEnd: 7 }, 'sheet: fixed', 'sheet: typo'), { text, done: false });
+});
+
+test('toIframes leaves a fenced atlas example after a list-item fence', () => {
+  const text = ['- ```js', '  code', '  ```', '', '````', '```atlas', 'sheet: typo', '```', '````', ''].join('\n');
+  assert.deepEqual(toIframes(text), { text, count: 0 });
+});
+
 // Review I5: the guard compares normalized paths, as the store does.
 test('noteAllowed refuses notes in the diagram folder however the setting is spelled', () => {
   for (const setting of ['Attachments/wa/workflows.json', '/Attachments/wa/workflows.json', 'Attachments//wa/workflows.json/', 'Attachments\\wa\\workflows.json']) {
@@ -173,7 +196,7 @@ test('spliceBlock compares an indented block with the rendered body', () => {
   const info = { lineStart: 0, lineEnd: 2 };
   const text = '  ```atlas\n  sheet: typo\n  ```\n';
   assert.deepEqual(spliceBlock(text, info, 'sheet: fixed', 'sheet: typo\n'), {
-    text: '```atlas\nsheet: fixed\n```\n', done: true,
+    text: '  ```atlas\n  sheet: fixed\n  ```\n', done: true,
   });
 
   const changed = '  ```atlas\n   sheet: typo\n  ```\n';
@@ -181,7 +204,16 @@ test('spliceBlock compares an indented block with the rendered body', () => {
 
   const mixed = '   ```atlas\r\n sheet: typo\r\n  \tpath: parent\r\n ```\r\n';
   assert.deepEqual(spliceBlock(mixed, { ...info, lineEnd: 3 }, 'sheet: fixed', 'sheet: typo\n path: parent\n'), {
-    text: '```atlas\r\nsheet: fixed\r\n```\r\n', done: true,
+    text: '   ```atlas\r\n   sheet: fixed\r\n   ```\r\n', done: true,
+  });
+});
+
+test('spliceBlock keeps the atlas block and following paragraph in the list item', () => {
+  const text = '- Workflows\n  ```atlas\r\n  sheet: typo\n  ```\r\n\n  Explanation';
+  const result = spliceBlock(text, { lineStart: 1, lineEnd: 3 }, 'sheet: fixed\npath: parent', 'sheet: typo');
+  assert.deepEqual(result, {
+    text: '- Workflows\n  ```atlas\r\n  sheet: fixed\r\n  path: parent\r\n  ```\r\n\n  Explanation',
+    done: true,
   });
 });
 
