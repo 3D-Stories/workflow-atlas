@@ -73,7 +73,8 @@ export function noteAllowed(notePath, diagramPath) {
   if (typeof notePath !== 'string' || !notePath.endsWith('.md')) return false;
   const diagram = normPath(diagramPath), note = normPath(notePath);
   const dir = diagram.includes('/') ? diagram.slice(0, diagram.lastIndexOf('/')) : '';
-  return note !== diagram && !(dir && note.startsWith(dir + '/'));
+  const inDir = dir ? note.startsWith(dir + '/') : !note.includes('/');   // a diagram at the vault root guards the root notes
+  return note !== diagram && !inDir;
 }
 
 // Replace one atlas block (lines lineStart..lineEnd, both fences included) with a new body.
@@ -84,7 +85,9 @@ export function spliceBlock(text, info, body, expected) {
   const open = all[a] && fenceOf(all[a][0]);
   const same = (x, y) => x.length === y.length && x.every((l, i) => l === y[i]);
   const trimEnd = (ls) => { const c = ls.slice(); while (c.length && c[c.length - 1] === '') c.pop(); return c; };
-  const ok = open && open.info === 'atlas' && b > a && b < all.length && closes(all[b][0], open) &&
+  let outer = null;   // a fence still open above the block makes it an example, not a block
+  for (const [l] of all.slice(0, a)) { if (outer) { if (closes(l, outer)) outer = null; } else outer = fenceOf(l); }
+  const ok = !outer && open && open.info === 'atlas' && b > a && b < all.length && closes(all[b][0], open) &&
     same(trimEnd(all.slice(a + 1, b).map(([l]) => l)), trimEnd(String(expected).split(/\r?\n/)));
   if (!ok) return { text, done: false };
   const nl = all[a][1] || '\n';

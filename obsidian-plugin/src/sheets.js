@@ -1,6 +1,7 @@
 // Reading the diagram file and finding sheets and boxes in it. Mirrors canvas.js boardOf:
 // a box's child board is its own `board`, else the board of the sheet named by `boardRef`.
 import { migrateSheet } from '../../shared/migrate.js';
+import { validateBoard } from '../../shared/board.js';
 
 export function parseWorkflows(text) {
   const data = JSON.parse(text);
@@ -8,19 +9,9 @@ export function parseWorkflows(text) {
   const sheets = data.sheets.map((s) => migrateSheet(structuredClone(s)));
   sheets.forEach((s, i) => {
     if (!s || typeof s !== 'object' || typeof s.id !== 'string') throw new Error(`Sheet ${i + 1} has no id.`);
-    checkBoard(s.board, s.id);
+    validateBoard(s.board, s.id);   // the check the Atlas server runs on every save
   });
   return sheets;
-}
-
-// canvas.js walks every board's nodes and edges, so a broken one must not reach it.
-function checkBoard(board, where) {
-  if (!board || typeof board !== 'object' || !Array.isArray(board.nodes) || !Array.isArray(board.edges)) throw new Error(`The board in ${where} is malformed.`);
-  for (const n of board.nodes) {
-    if (!n || typeof n !== 'object') throw new Error(`A box in ${where} is malformed.`);
-    if (n.board != null) checkBoard(n.board, `${where}/${n.id}`);
-  }
-  for (const e of board.edges) if (!e || typeof e !== 'object') throw new Error(`A line in ${where} is malformed.`);
 }
 
 export const findSheet = (sheets, id) => sheets.find((s) => s && s.id === id) || null;

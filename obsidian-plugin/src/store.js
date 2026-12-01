@@ -104,7 +104,7 @@ export class DiagramStore {
   async _load() {
     const prev = this._state, path = this.diagramPath;
     let answers = null;
-    try { if (await this.adapter.exists(this.answersPath)) answers = await this.adapter.read(this.answersPath); } catch { answers = null; }
+    try { if (await this.adapter.exists(this.answersPath)) answers = await this.adapter.read(this.answersPath); } catch { answers = prev.answers; }   // a failed read keeps the answers already read
     let text;
     try {
       if (!(await this.adapter.exists(path))) return { sheets: [], answers, error: `${path}: file not found`, path };

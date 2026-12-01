@@ -482,6 +482,7 @@ export function createCanvas(viewportEl, opts = {}) {
 
   /* ---------- pointer: pan / drag / connect / click ---------- */
   let mode = null, pending = null, moved = 0, lastX = 0, lastY = 0, connect = null, spaceHeld = false, resize = null, pendingEdge = null, pressX = 0, pressY = 0;
+  let pendingAgain = null;   // a press that a reload interrupted: { path, id } of the box to select on release
   let navIntent = 0;            // set by the wheel handler (+1 in / -1 out), consumed once by frame()
   const grabPointer = (e) => { try { viewportEl.setPointerCapture(e.pointerId); } catch { /* ignore */ } };
   viewportEl.addEventListener('pointerdown', (e) => {
@@ -506,7 +507,7 @@ export function createCanvas(viewportEl, opts = {}) {
     const gripEl = editing && e.target.closest && e.target.closest('.node-resize');
     const nodeEl = e.target.closest && e.target.closest('.node');
     const edgeEl = e.target.classList && e.target.classList.contains('edge') ? e.target : null;
-    lastX = e.clientX; lastY = e.clientY; pressX = e.clientX; pressY = e.clientY; moved = 0; mode = null; pending = null; connect = null; resize = null; pendingEdge = null;
+    lastX = e.clientX; lastY = e.clientY; pressX = e.clientX; pressY = e.clientY; moved = 0; mode = null; pending = null; connect = null; resize = null; pendingEdge = null; pendingAgain = null;
     if (portEl && nodeEl && !nodeEl.parentElement._readonly) { startConnect(nodeEl, portEl.dataset.port); mode = 'connect'; grabPointer(e); e.preventDefault(); return; }
     if (gripEl && nodeEl && !nodeEl.parentElement._readonly) { startResize(nodeEl, e); mode = 'resize'; grabPointer(e); e.preventDefault(); return; }
     // defer edge selection to pointerup (like a node click) — selecting on pointerDOWN let the
@@ -578,11 +579,12 @@ export function createCanvas(viewportEl, opts = {}) {
       invalidateBBox(pending.boardEl._board); onChange(active.id); requestRender();
     } else if (mode === null) {                      // a click, not a drag
       if (pending && pending.node) selectNode(pending.node, pending.nodeEl);
+      else if (pendingAgain) { const f = nodeAtPath(pendingAgain.path, pendingAgain.id); if (f) selectNodeKnown(f.node, f.board, pendingAgain.path); }
       else if (pendingEdge) selectEdge(pendingEdge);
       else clearSelection();
     }
     hideGuides();
-    mode = null; pending = null; connect = null; resize = null; pendingEdge = null;
+    mode = null; pending = null; connect = null; resize = null; pendingEdge = null; pendingAgain = null;
   });
   // a system-cancelled gesture (touch takeover, etc.) never reaches pointerup — tear
   // down cleanly so a half-drawn connection edge and a stuck 'connect' mode don't linger.
@@ -592,7 +594,7 @@ export function createCanvas(viewportEl, opts = {}) {
     if (marqueeEl) marqueeEl.style.display = 'none';
     viewportEl.classList.remove('grabbing');
     hideGuides();
-    mode = null; pending = null; connect = null; resize = null; pendingEdge = null;
+    mode = null; pending = null; connect = null; resize = null; pendingEdge = null; pendingAgain = null;
   });
 
   /* ---------- marquee: left-drag selection box (selects nodes in the focused board) ---------- */
@@ -1060,9 +1062,21 @@ export function createCanvas(viewportEl, opts = {}) {
     }
     return null;
   }
+  // The box `id` on the board at id path `path` from the active sheet's root, or null.
+  function nodeAtPath(path, id) {
+    let board = active && active.board;
+    for (const seg of path) {
+      const n = board && (board.nodes || []).find((x) => x && x.id === seg);
+      board = n ? boardOf(n) : null;
+    }
+    const node = board && (board.nodes || []).find((x) => x && x.id === id);
+    return node ? { node, board } : null;
+  }
   // A reload rebuilds the DOM, so a press or drag that started before it must not keep pointing
   // at removed elements. A pan only moves the camera, so it carries on.
   function dropStaleGesture() {
+    hideCtx();                                   // a menu item would act on a removed box
+    pendingAgain = (mode === null && pending && pending.node && pending.boardEl._path) ? { path: pending.boardEl._path, id: pending.node.id } : null;
     if (mode !== 'pan') {
       if (connect && connect.pathEl) connect.pathEl.remove();
       if (marqueeEl) marqueeEl.style.display = 'none';
@@ -1088,13 +1102,8 @@ export function createCanvas(viewportEl, opts = {}) {
     focusToPath(focus0, { keepCam: true, cause: 'reload' });
     const same = focusPath.length === focus0.length && focusPath.every((id, i) => id === focus0[i]);
     if (same) Object.assign(cam, cam0); else fit();
-    let board = sheet.board;
-    for (const id of sel ? sel.path : []) {
-      const n = board && (board.nodes || []).find((x) => x && x.id === id);
-      board = n ? boardOf(n) : null;
-    }
-    const node = sel && board && (board.nodes || []).find((x) => x && x.id === sel.id);
-    if (node) selectNodeKnown(node, board, sel.path); else onSelect(null);
+    const found = sel && nodeAtPath(sel.path, sel.id);
+    if (found) selectNodeKnown(found.node, found.board, sel.path); else onSelect(null);
     requestRender();
   }
   function setEditing(b) { if (readOnly || editing === b) return; editing = b; viewportEl.classList.toggle('editing', b); onEditingChange(b); requestRender(); }

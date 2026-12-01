@@ -127,6 +127,8 @@ test('a fence line with a no-break space after it does not close the fence', () 
   const iframe = '<iframe src="http://localhost:5174/index.html?p=workflows#ds-bug-fix" width="100%" height="640"></iframe>';
   const t = `before\n\`\`\`html\n\`\`\` \n${iframe}\n\`\`\`\nafter\n`;
   assert.deepEqual(toBlocks(t), { text: t, count: 0 });
+  const block = `before\n\`\`\`html\n\`\`\`\u00a0\n\`\`\`atlas\nsheet: ds-bug-fix\n\`\`\`\n`;
+  assert.equal(toIframes(block).count, 0, 'the reverse direction keeps the fence open too');
   const tabbed = `\`\`\`html\nx\n\`\`\` \t\n${iframe}\n`;
   assert.equal(toBlocks(tabbed).count, 1, 'spaces and tabs after a closer still close it');
 });
@@ -140,6 +142,8 @@ test('noteAllowed refuses notes in the diagram folder however the setting is spe
     assert.equal(noteAllowed('Attachments/wa-other/Note.md', setting), true, setting);
   }
   assert.equal(noteAllowed('Attachments/wa/workflows.json', 'Attachments/wa/workflows.json'), false);
+  assert.equal(noteAllowed('Note.md', '/workflows.json'), false, 'a diagram at the vault root guards the root notes');
+  assert.equal(noteAllowed('Notes/Note.md', '/workflows.json'), true);
   assert.equal(noteAllowed('Notes/Data.json', 'x/workflows.json'), false, 'only Markdown notes');
   assert.equal(noteAllowed(null, 'x/workflows.json'), false);
 });
@@ -159,6 +163,8 @@ test('spliceBlock writes nothing when the block changed meanwhile', () => {
   assert.deepEqual(spliceBlock(moved, { lineStart: 1, lineEnd: 3 }, 'sheet: x', 'sheet: typo'), { text: moved, done: false });
   const other = 'a\n```js\nsheet: typo\n```\n';
   assert.deepEqual(spliceBlock(other, { lineStart: 1, lineEnd: 3 }, 'sheet: x', 'sheet: typo'), { text: other, done: false });
+  const nested = '````md\n```atlas\nsheet: typo\n```\n````\n';
+  assert.deepEqual(spliceBlock(nested, { lineStart: 1, lineEnd: 3 }, 'sheet: x', 'sheet: typo'), { text: nested, done: false }, 'a block inside another fence is an example');
   const short = 'a\n```atlas\nsheet: typo\n';
   assert.deepEqual(spliceBlock(short, { lineStart: 1, lineEnd: 3 }, 'sheet: x', 'sheet: typo'), { text: short, done: false });
 });

@@ -172,6 +172,8 @@ test('a file with a broken board keeps the last good sheets and says why', async
     { sheets: [{ schema: 2, id: 's1', board: { nodes: [null], edges: [] } }] },
     { sheets: [{ schema: 2, board: { nodes: [], edges: [] } }] },
     { sheets: [null] },
+    { sheets: [{ schema: 2, id: 's1', board: { nodes: [{ id: { toString: null }, title: 'Broken', x: 0, y: 0 }], edges: [] } }] },
+    { sheets: [{ schema: 2, id: 's1', board: { nodes: [{ id: 'a', title: 'A' }, { id: 'a', title: 'B' }], edges: [] } }] },
   ]) {
     r.adapter.files[PATH] = JSON.stringify(bad);
     await r.store.refresh();
@@ -222,4 +224,15 @@ test('a file that stays broken is reported once, not at every poll', async () =>
     assert.equal(calls, 2);
     assert.equal(r.store.state.sheets[0].title, 'Fixed');
   }
+});
+
+// A transient failure reading the answers file keeps the answers already read.
+test('a failed read of the answers file keeps the previous answers', async () => {
+  const r = rig({ [PATH]: good(), [ANSWERS]: '{"decisions":{"q":1}}' });
+  await r.store.start();
+  assert.equal(r.store.state.answers, '{"decisions":{"q":1}}');
+  const read = r.adapter.read;
+  r.adapter.read = async (p) => { if (p === ANSWERS) throw new Error('EBUSY'); return read(p); };
+  await r.store.refresh();
+  assert.equal(r.store.state.answers, '{"decisions":{"q":1}}');
 });

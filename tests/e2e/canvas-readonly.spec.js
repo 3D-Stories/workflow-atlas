@@ -196,11 +196,15 @@ test.describe('canvas readOnly', () => {
     expect(await page.evaluate(() => { const s = window.__c.getSelection(); return s && s.node.id; })).toBe('s2');
   });
 
-  // Review I3: a reload between pointer-down and pointer-up must not throw.
-  test('a reload during a click does not throw on pointer-up', async ({ page }) => {
+  // Review I3: a reload between pointer-down and pointer-up must not throw, and the release
+  // still selects the box that was pressed.
+  test('a reload during a click does not throw, and the click still selects', async ({ page }) => {
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await mount(page);
+    const a = await center(page, 'First');
+    await page.mouse.click(a.x, a.y);
+    expect(await page.evaluate(() => window.__c.getSelection().node.id)).toBe('n1');
     const c = await center(page, 'Second');
     await page.mouse.move(c.x, c.y); await page.mouse.down();
     await page.evaluate((sheet) => window.__c.reload(JSON.parse(JSON.stringify(sheet))), SHEET);
@@ -208,6 +212,16 @@ test.describe('canvas readOnly', () => {
     await page.mouse.up();
     await page.waitForTimeout(100);
     expect(errors).toEqual([]);
+    expect(await page.evaluate(() => { const s = window.__c.getSelection(); return s && s.node.id; })).toBe('n2');
     expect(await page.evaluate(() => window.__changes)).toBe(0);
+  });
+
+  test('a reload closes an open context menu', async ({ page }) => {
+    await mount(page);
+    const c = await center(page, 'Second');
+    await page.mouse.click(c.x, c.y, { button: 'right' });
+    await expect(page.locator('.ctx-menu')).toHaveCount(1);
+    await page.evaluate((sheet) => window.__c.reload(JSON.parse(JSON.stringify(sheet))), SHEET);
+    await expect(page.locator('.ctx-menu')).toHaveCount(0);
   });
 });
