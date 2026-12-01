@@ -106,6 +106,45 @@ test.describe('canvas readOnly', () => {
     expect(prevented).toBe(false);
   });
 
+  test('reload keeps camera, focus and selection', async ({ page }) => {
+    await mount(page);
+    await page.evaluate(() => window.__c.focusPath(['n1']));
+    await page.waitForFunction(() => window.__c._settled() && [...document.querySelectorAll('.node')].some((e) => e._node && e._node.id === 'c1'));
+    const c = await center(page, 'Child one');
+    await page.mouse.click(c.x, c.y);
+    expect(await page.evaluate(() => window.__c.getSelection().node.id)).toBe('c1');
+    const cam0 = await page.evaluate(() => window.__c._cam());
+    await page.evaluate((sheet) => {
+      const copy = JSON.parse(JSON.stringify(sheet));
+      copy.board.nodes[0].board.nodes[0].title = 'Child one renamed';
+      window.__c.reload(copy);
+    }, SHEET);
+    await page.waitForFunction(() => window.__c._settled());
+    expect(await page.evaluate(() => window.__c._cam())).toEqual(cam0);
+    expect(await page.evaluate(() => window.__c.getNav().path)).toEqual(['n1']);
+    expect(await page.evaluate(() => window.__c.getSelection().node.title)).toBe('Child one renamed');
+    await expect(page.locator('.node', { hasText: 'Child one renamed' })).toHaveCount(1);
+    expect(await page.evaluate(() => window.__changes)).toBe(0);
+  });
+
+  test('reload falls back when the focused node was removed', async ({ page }) => {
+    await mount(page);
+    await page.evaluate(() => window.__c.focusPath(['n1']));
+    await page.waitForFunction(() => window.__c._settled() && window.__c.getNav().path.length === 1);
+    const c = await center(page, 'Child one');
+    await page.mouse.click(c.x, c.y);
+    await page.evaluate((sheet) => {
+      const copy = JSON.parse(JSON.stringify(sheet));
+      copy.board.nodes.shift();
+      copy.board.edges = [];
+      window.__c.reload(copy);
+    }, SHEET);
+    await page.waitForFunction(() => window.__c._settled());
+    expect(await page.evaluate(() => window.__c.getNav().path)).toEqual([]);
+    expect(await page.evaluate(() => window.__c.getSelection())).toBe(null);
+    expect(await page.evaluate(() => window.__c._nodeCount())).toBeGreaterThan(0);
+  });
+
   test('destroy removes document and window listeners', async ({ page }) => {
     await mount(page, { trackListeners: true });
     const c = await center(page, 'Second');

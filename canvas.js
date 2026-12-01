@@ -875,7 +875,8 @@ export function createCanvas(viewportEl, opts = {}) {
     }
     focusBoard = board; focusPath = acc; focusReadonly = ro;
     clearRoot(); emitNav((opts && opts.cause) || 'user');
-    if (opts && opts.instant) fit();              // restore (e.g. after reload): land instantly, no glide
+    if (opts && opts.keepCam) return;             // reload(): the caller restores its own camera
+    if (opts && opts.instant) fit();             // restore (e.g. after reload): land instantly, no glide
     else zoomToFitFocus(0.9);                     // sync → sets `tween`, blocking premature auto-nav in the gap
   }
   function getNav() {
@@ -1045,6 +1046,44 @@ export function createCanvas(viewportEl, opts = {}) {
     if (focus.length && boardAtPath(active.board, focus, boardOf) !== active.board) focusToPath(focus, { instant: true, cause: 'load' });
     if (healed && !readOnly) onChange(sheet.id);   // persist the healed coordinates
   }
+  // The id path from the sheet root to `target` (a board object), or null when it is not in the tree.
+  function idPathOfBoard(board, target, acc = [], seen = new Set()) {
+    if (board === target) return acc;
+    if (!board || seen.has(board)) return null;
+    seen.add(board);
+    for (const n of board.nodes || []) {
+      const child = n && boardOf(n);
+      const p = child && idPathOfBoard(child, target, [...acc, n.id], seen);
+      if (p) return p;
+    }
+    return null;
+  }
+  // Swap in a fresh copy of the same sheet (the file changed on disk) without moving the view:
+  // the camera, the focus path and the selected node survive when they still exist. Never
+  // reports a change, because nothing the user did changed the sheet.
+  function reload(sheet) {
+    if (!active) { load(sheet); return; }
+    const cam0 = { ...cam }, focus0 = focusPath.slice();
+    let sel = null;
+    if (selection && selection.kind === 'node') {
+      const p = idPathOfBoard(active.board, selection.board);
+      if (p) sel = { path: p, id: selection.node.id };
+    }
+    active = sheet; selection = null; selset = null;
+    normalizeBoards(sheet.board);
+    if (tween) { cancelAnimationFrame(tween); tween = null; }
+    focusToPath(focus0, { keepCam: true, cause: 'reload' });
+    const same = focusPath.length === focus0.length && focusPath.every((id, i) => id === focus0[i]);
+    if (same) Object.assign(cam, cam0); else fit();
+    let board = sheet.board;
+    for (const id of sel ? sel.path : []) {
+      const n = board && (board.nodes || []).find((x) => x && x.id === id);
+      board = n ? boardOf(n) : null;
+    }
+    const node = sel && board && (board.nodes || []).find((x) => x && x.id === sel.id);
+    if (node) selectNodeKnown(node, board); else onSelect(null);
+    requestRender();
+  }
   function setEditing(b) { if (readOnly || editing === b) return; editing = b; viewportEl.classList.toggle('editing', b); onEditingChange(b); requestRender(); }
   function ensureEditing() { if (!editing) setEditing(true); }   // mutating actions (add/rename) imply edit mode
   function refresh() {                                   // after an inspector edit mutated the selected node
@@ -1110,7 +1149,7 @@ export function createCanvas(viewportEl, opts = {}) {
   }
 
   return {
-    load, destroy, setEditing, refresh, fit, deleteSelected, addSubchart, zoomToNode,
+    load, reload, destroy, setEditing, refresh, fit, deleteSelected, addSubchart, zoomToNode,
     getSelection: () => selection || (selset && selset.nodes.size ? { kind: 'multi', board: selset.board, nodes: selset.nodes } : null), clearSelection,
     // infinite-zoom navigation
     popFocus: popFocusAndFit, getNav, focusPath: focusToPath, createNodeAtViewCenter,
