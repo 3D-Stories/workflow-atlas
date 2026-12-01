@@ -9,7 +9,7 @@ const here = (p) => new URL(p, import.meta.url).pathname;
 const harness = process.argv.includes('--harness');
 
 await build({
-  entryPoints: [here('src/main.js')],
+  entryPoints: [here(harness ? 'tests/harness/entry.js' : 'src/main.js')],
   bundle: true,
   format: harness ? 'esm' : 'cjs',
   platform: 'browser',

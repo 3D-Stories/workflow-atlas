@@ -1,0 +1,37 @@
+<!doctype html>
+<html><head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="/__reader.css">
+<style>
+  /* The Obsidian theme variables the plugin reads (Flexoki dark, as in the owner's vault). */
+  body { margin: 0; --background-primary: #100f0f; --background-secondary: #1c1b1a; --background-secondary-alt: #282726;
+    --background-modifier-border: #343331; --background-modifier-border-hover: #403e3c; --text-normal: #cecdc3;
+    --text-muted: #878580; --text-faint: #575653; --font-interface: system-ui, sans-serif; --font-monospace: ui-monospace, monospace;
+    background: #100f0f; color: #cecdc3; font-family: system-ui, sans-serif; }
+  .note { height: 900px; overflow-y: auto; padding: 0 40px; }
+  .note p { line-height: 1.6; }
+</style>
+<script>
+  // Count document and window listeners, so a test can prove an unloaded block leaves none.
+  window.__live = new Map();
+  for (const [name, target] of [['document', document], ['window', window]]) {
+    const add = target.addEventListener.bind(target), rem = target.removeEventListener.bind(target);
+    target.addEventListener = (type, fn, o) => { const id = fn.__id ??= Math.random(); window.__live.set(`${name}:${type}:${id}:${!!(o === true || (o && o.capture))}`, true); add(type, fn, o); };
+    target.removeEventListener = (type, fn, o) => { window.__live.delete(`${name}:${type}:${fn.__id}:${!!(o === true || (o && o.capture))}`); rem(type, fn, o); };
+  }
+</script>
+</head><body>
+<div class="note" id="note">
+  <p id="top">A note with three atlas blocks. The text around them is long enough to scroll.</p>
+  <p>Filler one. Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.</p>
+  <div id="block-a" data-atlas="sheet: ds-bug-fix"></div>
+  <p id="beside">Text between the blocks. The wheel here scrolls the note.</p>
+  <p><input id="field" type="text" value="a text field"></p>
+  <div id="block-b" data-atlas="sheet: ds-proof-ladder"></div>
+  <p>Filler two. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat.</p>
+  <div id="block-c" data-atlas="sheet: ds-bug-fx"></div>
+  <div id="block-d" data-atlas="sheet: ds-bug-fix\npath: find/nope"></div>
+  <p style="height: 1200px">The end of the note.</p>
+</div>
+<script type="module" src="/__reader.js"></script>
+</body></html>

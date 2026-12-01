@@ -150,3 +150,13 @@ test('the store has no write path', async () => {
   await r.advance(300);
   assert.equal(r.store.state.error, null);
 });
+
+test('refresh reads again at once', async () => {
+  const r = rig({});
+  await r.store.start();
+  assert.match(r.store.state.error, /not found/);
+  r.adapter.files[PATH] = good('Back');
+  await r.store.refresh();
+  assert.equal(r.store.state.error, null);
+  assert.equal(r.store.state.sheets[0].title, 'Back');
+});

@@ -1,0 +1,149 @@
+// The Obsidian reader plugin, run in a browser page against a stub of the `obsidian` module
+// (obsidian-plugin/tests/harness). It proves the block view, not the real Obsidian app: the
+// real-app check is the owner's install step. Needs `npm install` in obsidian-plugin/ first.
+import { test, expect } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, existsSync } from 'node:fs';
+import path from 'node:path';
+
+const PLUGIN = path.join(process.cwd(), 'obsidian-plugin');
+const HARNESS = path.join(PLUGIN, 'tests/harness');
+
+test.beforeAll(() => {
+  if (!existsSync(path.join(PLUGIN, 'node_modules/esbuild'))) throw new Error('Run "npm install" in obsidian-plugin/ first: the harness build needs esbuild.');
+  execFileSync(process.execPath, [path.join(PLUGIN, 'esbuild.config.mjs'), '--harness'], { stdio: 'pipe' });
+});
+
+async function open(page) {
+  await page.route('**/__reader.html', (r) => r.fulfill({ contentType: 'text/html', body: readFileSync(path.join(HARNESS, 'page.html'), 'utf8') }));
+  await page.route('**/__reader.js', (r) => r.fulfill({ contentType: 'text/javascript', body: readFileSync(path.join(HARNESS, 'out.js'), 'utf8') }));
+  await page.route('**/__reader.css', (r) => r.fulfill({ contentType: 'text/css', body: readFileSync(path.join(PLUGIN, 'styles.css'), 'utf8') }));
+  await page.goto('/__reader.html');
+  await page.waitForFunction(() => window.__ready);
+  await page.evaluate(() => { window.__baseline = window.__live.size; return window.__harness.mountAll(); });
+  await page.waitForFunction(() => document.querySelectorAll('#block-a .node').length > 0 && document.querySelectorAll('#block-b .node').length > 0);
+  await page.waitForFunction(() => window.__harness.children.every((c) => !c.canvas || c.canvas._settled()));
+}
+const block = (page, id) => page.evaluate((i) => window.__harness.children.findIndex((c) => c.containerEl.closest(`#${i}`)), id);
+const cam = (page, i) => page.evaluate((k) => window.__harness.children[k].canvas._cam(), i);
+const noteTop = (page) => page.evaluate(() => document.getElementById('note').scrollTop);
+
+test.describe('Obsidian reader', () => {
+  test('each block draws its own sheet', async ({ page }) => {
+    await open(page);
+    await expect(page.locator('#block-a .ar-title')).toHaveText('Bug fix');
+    await expect(page.locator('#block-b .ar-title')).toHaveText('Proof ladder');
+    await expect(page.locator('#block-a .node', { hasText: 'Find the cause' })).toHaveCount(1);
+    await expect(page.locator('#block-b .node', { hasText: 'Live check' })).toHaveCount(1);
+    await expect(page.locator('#block-b .node', { hasText: 'Find the cause' })).toHaveCount(0);
+  });
+
+  test('the outline lists the sheet, and a click zooms the map', async ({ page }) => {
+    await open(page);
+    const a = await block(page, 'block-a');
+    await page.locator('#block-a .ar-btn', { hasText: 'Outline' }).click();
+    await expect(page.locator('#block-a .ar-outline .ar-row', { hasText: 'Reproduce' })).toHaveCount(1);
+    await expect(page.locator('#block-a .ar-outline .ar-row', { hasText: 'Find the cause' })).toContainText('Done');
+    const before = await cam(page, a);
+    await page.locator('#block-a .ar-outline .ar-row', { hasText: 'Reproduce' }).click();
+    await page.waitForFunction((k) => window.__harness.children[k].canvas.getNav().path.join('/') === 'find/repro', a);
+    expect(await cam(page, a)).not.toEqual(before);
+  });
+
+  test('the wheel over the map zooms it and the note stays put', async ({ page }) => {
+    await open(page);
+    const a = await block(page, 'block-a');
+    const box = await page.locator('#block-a .canvas').boundingBox();
+    const top0 = await noteTop(page), cam0 = await cam(page, a);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, -200);
+    await page.waitForTimeout(200);
+    expect(await noteTop(page)).toBe(top0);
+    expect((await cam(page, a)).zoom).not.toBe(cam0.zoom);
+  });
+
+  test('the wheel beside the map scrolls the note and the camera stays', async ({ page }) => {
+    await open(page);
+    const a = await block(page, 'block-a');
+    const box = await page.locator('#beside').boundingBox();
+    const top0 = await noteTop(page), cam0 = await cam(page, a);
+    await page.mouse.move(box.x + 20, box.y + box.height / 2);
+    await page.mouse.wheel(0, 300);
+    await page.waitForTimeout(300);
+    expect(await noteTop(page)).toBeGreaterThan(top0);
+    expect(await cam(page, a)).toEqual(cam0);
+  });
+
+  test('a file change redraws both blocks and keeps each camera', async ({ page }) => {
+    await open(page);
+    const a = await block(page, 'block-a'), b = await block(page, 'block-b');
+    const box = await page.locator('#block-b .canvas').boundingBox();
+    await page.mouse.move(box.x + 30, box.y + box.height - 20); await page.mouse.down();
+    await page.mouse.move(box.x + 110, box.y + box.height - 20, { steps: 6 }); await page.mouse.up();
+    const camA = await cam(page, a), camB = await cam(page, b);
+    await page.evaluate(() => {
+      const d = JSON.parse(window.__harness.files[window.__harness.DIAGRAM]);
+      d.sheets[0].board.nodes[2].title = 'Ship it now';
+      d.sheets[1].board.nodes[1].title = 'Live check done';
+      window.__harness.setFile(JSON.stringify(d));
+    });
+    await expect(page.locator('#block-a .node', { hasText: 'Ship it now' })).toHaveCount(1);
+    await expect(page.locator('#block-b .node', { hasText: 'Live check done' })).toHaveCount(1);
+    expect(await cam(page, a)).toEqual(camA);
+    expect(await cam(page, b)).toEqual(camB);
+  });
+
+  test('bad JSON keeps the map and says why', async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => window.__harness.setFile('{"sheets": ['));
+    await expect(page.locator('#block-a .ar-warn')).toContainText('workflows.json');
+    await expect(page.locator('#block-a .node', { hasText: 'Find the cause' })).toHaveCount(1);
+  });
+
+  test('unloading the blocks leaves no listeners, and Space in a field is untouched', async ({ page }) => {
+    await open(page);
+    expect(await page.evaluate(() => window.__live.size)).toBeGreaterThan(await page.evaluate(() => window.__baseline));
+    await page.evaluate(() => window.__harness.unloadAll());
+    expect(await page.evaluate(() => window.__live.size)).toBe(await page.evaluate(() => window.__baseline));
+    expect(await page.evaluate(() => window.__harness.app.vault.__handlerCount())).toBe(4);
+    await expect(page.locator('.atlas-reader .node')).toHaveCount(0);
+    const prevented = await page.evaluate(() => new Promise((res) => {
+      const f = document.getElementById('field'); f.focus();
+      window.addEventListener('keydown', (e) => setTimeout(() => res(e.defaultPrevented)), { once: true });
+      f.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', key: ' ', bubbles: true, cancelable: true }));
+    }));
+    expect(prevented).toBe(false);
+  });
+
+  test('a mistyped sheet shows E1 with a close name', async ({ page }) => {
+    await open(page);
+    await expect(page.locator('#block-c .ar-error')).toContainText('ds-bug-fx');
+    await expect(page.locator('#block-c .ar-error')).toContainText('ds-bug-fix');
+    await expect(page.locator('#block-c .ar-error .ar-btn', { hasText: 'Insert workflow' })).toHaveCount(1);
+  });
+
+  test('a missing box shows E2, and Open the parent shows the map', async ({ page }) => {
+    await open(page);
+    await expect(page.locator('#block-d .ar-error')).toContainText('nope');
+    await page.locator('#block-d .ar-btn', { hasText: 'Open the parent' }).click();
+    await expect(page.locator('#block-d .node', { hasText: 'Reproduce' })).toHaveCount(1);
+  });
+
+  test('Open in Atlas says when the server is not running', async ({ page }) => {
+    await open(page);
+    await page.route('http://localhost:5174/**', (r) => r.abort());
+    await page.locator('#block-a .ar-btn', { hasText: 'Open in Atlas' }).click();
+    await expect(page.locator('#block-a .ar-note')).toContainText('not running');
+    expect(await page.evaluate(() => window.__opened || null)).toBe(null);
+  });
+
+  test('Open in Atlas opens the Web viewer at the sheet and focus path', async ({ page }) => {
+    await open(page);
+    await page.route('http://localhost:5174/api/health', (r) => r.fulfill({ status: 200, body: '{"ok":true}', headers: { 'access-control-allow-origin': '*' } }));
+    const a = await block(page, 'block-a');
+    await page.evaluate((k) => window.__harness.children[k].canvas.focusPath(['find']), a);
+    await page.locator('#block-a .ar-btn', { hasText: 'Open in Atlas' }).click();
+    await page.waitForFunction(() => window.__opened);
+    expect(await page.evaluate(() => window.__opened)).toEqual({ type: 'webviewer', state: { url: 'http://localhost:5174/index.html?p=workflows#ds-bug-fix/find', navigate: true } });
+  });
+});

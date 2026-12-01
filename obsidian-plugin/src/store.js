@@ -41,6 +41,9 @@ export class DiagramStore {
     if (this._poll) { this.clearTimer(this._poll); this._poll = null; }
   }
 
+  // Read again now (the Retry button). Returns when the read is done.
+  refresh() { return this._read(); }
+
   subscribe(fn) {
     this._subs.add(fn);
     if (this._running && !this._poll) this._schedulePoll();
