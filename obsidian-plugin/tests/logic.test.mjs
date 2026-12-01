@@ -133,6 +133,12 @@ test('a fence line with a no-break space after it does not close the fence', () 
   assert.equal(toBlocks(tabbed).count, 1, 'spaces and tabs after a closer still close it');
 });
 
+test('toBlocks preserves a fenced iframe example after a backtick code span', () => {
+  const iframe = '<iframe src="http://localhost:5174/index.html?p=workflows#ds-bug-fix" width="100%" height="640"></iframe>';
+  const text = ['```code```', '', '```', iframe, '```', ''].join('\r\n');
+  assert.deepEqual(toBlocks(text), { text, count: 0 });
+});
+
 // Review I5: the guard compares normalized paths, as the store does.
 test('noteAllowed refuses notes in the diagram folder however the setting is spelled', () => {
   for (const setting of ['Attachments/wa/workflows.json', '/Attachments/wa/workflows.json', 'Attachments//wa/workflows.json/', 'Attachments\\wa\\workflows.json']) {
@@ -154,6 +160,13 @@ test('spliceBlock replaces a verified block and keeps every other line end', () 
   const r = spliceBlock(t, { lineStart: 1, lineEnd: 3 }, 'sheet: ds-bug-fix', 'sheet: typo');
   assert.equal(r.done, true);
   assert.equal(r.text, 'a\r\n```atlas\nsheet: ds-bug-fix\n```\r\nb\n');
+});
+
+test('spliceBlock recognizes an atlas block after a backtick code span', () => {
+  const text = '```code```\n\n```atlas\nsheet: typo\n```\n';
+  assert.deepEqual(spliceBlock(text, { lineStart: 2, lineEnd: 4 }, 'sheet: fixed', 'sheet: typo'), {
+    text: '```code```\n\n```atlas\nsheet: fixed\n```\n', done: true,
+  });
 });
 
 test('spliceBlock compares an indented block with the rendered body', () => {

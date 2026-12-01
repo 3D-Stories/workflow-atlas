@@ -1,22 +1,59 @@
 // Reading the diagram file and finding sheets and boxes in it. Mirrors canvas.js boardOf:
 // a box's child board is its own `board`, else the board of the sheet named by `boardRef`.
 import { migrateSheet } from '../../shared/migrate.js';
-import { validateBoard } from '../../shared/board.js';
+import { STATUSES, validateBoard } from '../../shared/board.js';
+
+// Mirror the structural checks in server/server.mjs on the stored sheet.
+function validateDetail(detail, where) {
+  if (detail == null) return;
+  if (typeof detail !== 'object' || Array.isArray(detail)) throw new Error(`${where}.detail must be an object`);
+  for (const key of ['in', 'out', 'open']) {
+    const entries = detail[key];
+    if (entries == null) continue;
+    if (!Array.isArray(entries)) throw new Error(`${where}.detail.${key} must be an array of strings`);
+    entries.forEach((entry, i) => {
+      if (typeof entry !== 'string') throw new Error(`${where}.detail.${key}[${i}] must be a string`);
+    });
+  }
+}
+
+function validateStation(station, where) {
+  if (!station || typeof station !== 'object' || Array.isArray(station)) throw new Error(`${where} must be an object`);
+  if (!station.title || typeof station.title !== 'string') throw new Error(`${where}.title is required (a string)`);
+  if (station.status != null && !STATUSES.has(station.status)) {
+    throw new Error(`${where}.status must be one of: ${[...STATUSES].join(', ')}`);
+  }
+  validateDetail(station.detail, where);
+
+  const { loop, fan } = station;
+  if (loop != null && (typeof loop !== 'object' || (typeof loop.to !== 'number' && typeof loop.to !== 'string'))) {
+    throw new Error(`${where}.loop must be { to: <station index or title>, label? }`);
+  }
+  if (fan == null) return;
+  if (typeof fan !== 'object' || !Array.isArray(fan.tracks)) throw new Error(`${where}.fan must be { tracks: [...] }`);
+  fan.tracks.forEach((track, i) => {
+    const trackWhere = `${where}.fan.tracks[${i}]`;
+    if (!track || typeof track !== 'object') throw new Error(`${trackWhere} must be an object`);
+    if (!track.title || typeof track.title !== 'string') throw new Error(`${trackWhere}.title is required`);
+    if (track.status != null && !STATUSES.has(track.status)) {
+      throw new Error(`${trackWhere}.status must be one of: ${[...STATUSES].join(', ')}`);
+    }
+    validateDetail(track.detail, trackWhere);
+  });
+}
 
 export function parseWorkflows(text) {
   const data = JSON.parse(text);
   if (!data || !Array.isArray(data.sheets)) throw new Error('The diagram file has no "sheets" list.');
-  return data.sheets.map((s, i) => {
-    if (!s || typeof s !== 'object' || typeof s.id !== 'string') throw new Error(`Sheet ${i + 1} has no id.`);
-    const copy = structuredClone(s), board = copy.board;
-    if (board != null) validateBoard(board, s.id);
-    const migrated = migrateSheet(copy);
-    if (migrated.board !== board) {
-      // Legacy station loops can target themselves. Keep them in the migrated board.
-      const edges = migrated.board.edges.filter((e) => e.kind !== 'loop' || e.from !== e.to);
-      validateBoard({ ...migrated.board, edges }, s.id);
+  return data.sheets.map((sheet, i) => {
+    if (!sheet || typeof sheet !== 'object' || Array.isArray(sheet)) throw new Error(`Sheet ${i + 1} must be an object.`);
+    if (typeof sheet.id !== 'string') throw new Error(`Sheet ${i + 1} has no id.`);
+    if (sheet.stations != null && !Array.isArray(sheet.stations)) {
+      throw new Error('sheet.stations must be an array');
     }
-    return migrated;
+    (sheet.stations || []).forEach((station, j) => validateStation(station, `stations[${j}]`));
+    if (sheet.board != null) validateBoard(sheet.board, sheet.id, 0, validateDetail);
+    return migrateSheet(structuredClone(sheet));
   });
 }
 

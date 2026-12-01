@@ -195,6 +195,24 @@ test('a non-object board is rejected before migration can replace it', async () 
   assert.match(r.store.state.error, /must be \{ nodes: \[\], edges: \[\] \}/);
 });
 
+test('invalid legacy stations keep the last good sheets and name the path and error', async () => {
+  const r = rig({ [PATH]: JSON.stringify({ sheets: [{ id: 's1', stations: [{ title: 'Last good station' }] }] }) });
+  await r.store.start();
+  const lastGood = r.store.state.sheets;
+  assert.equal(r.store.state.error, null);
+
+  for (const [stations, error] of [
+    [{ title: 'Work' }, 'sheet.stations must be an array'],
+    [[{}], 'stations[0].title is required (a string)'],
+  ]) {
+    r.adapter.files[PATH] = JSON.stringify({ sheets: [{ id: 's1', stations }] });
+    r.vaultEvents.emit('modify', { path: PATH });
+    await r.advance(300);
+    assert.equal(r.store.state.sheets, lastGood);
+    assert.equal(r.store.state.error, `${PATH}: ${error}`);
+  }
+});
+
 test('a legacy station can loop back to itself', async () => {
   const legacy = { id: 'retry', stations: [{ title: 'Retry', loop: { to: 0 } }] };
   const r = rig({ [PATH]: JSON.stringify({ sheets: [legacy] }) });
@@ -208,6 +226,17 @@ test('a legacy station can loop back to itself', async () => {
   r.adapter.files[PATH] = JSON.stringify({ sheets: [sheet] });
   await r.store.refresh();
   assert.match(r.store.state.error, /self-edge not allowed/);
+});
+
+test('a legacy station loads with an algorithm name containing a space', async () => {
+  const legacy = { id: 's1', stations: [{ title: 'Investigate', algorithm: 'Quick Sort' }] };
+  const r = rig({ [PATH]: JSON.stringify({ sheets: [legacy] }) });
+  await r.store.start();
+
+  assert.equal(r.store.state.error, null);
+  const [node] = r.store.state.sheets[0].board.nodes;
+  assert.equal(node.title, 'Investigate');
+  assert.equal(node.algorithm, 'Quick Sort');
 });
 
 // Review I10: a read that fails once is tried again at the next poll, even if the file did not change.

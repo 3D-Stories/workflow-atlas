@@ -13,7 +13,8 @@ function lines(text) {
 }
 const fenceOf = (line) => {
   const m = line.match(/^( {0,3})(`{3,}|~{3,})(.*)$/);
-  return m ? { indent: m[1].length, mark: m[2], info: m[3].trim() } : null;
+  if (!m || (m[2][0] === '`' && m[3].includes('`'))) return null;
+  return { indent: m[1].length, mark: m[2], info: m[3].trim() };
 };
 // A closing fence is fence marks followed only by spaces or tabs (CommonMark), never by a no-break space.
 const closes = (line, open) => { const m = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/); return !!m && m[1][0] === open.mark[0] && m[1].length >= open.mark.length; };
