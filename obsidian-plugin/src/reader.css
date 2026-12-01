@@ -39,6 +39,10 @@
 .markdown-preview-view:has(&) > .markdown-preview-sizer { padding-bottom: 0 !important; }
 .cm-scroller:has(&) .cm-content { padding-bottom: 0 !important; }
 
+/* The owner's ask (2026-12-01): a note holding a map does not show its own big title. The map's
+   title lives in the Atlas sheet. */
+.markdown-preview-view:has(&) .inline-title, .cm-scroller:has(&) .inline-title { display: none; }
+
 /* The three buttons, floating in the map's top right corner. */
 .ar-tools {
   position: absolute; top: 8px; right: 8px; z-index: 5;

@@ -308,4 +308,14 @@ test.describe('Obsidian reader fills the pane', () => {
     const r = await rootBox(page, 'block-f');
     expect(r.height).toBeGreaterThan(f * 0.6);   // it still fills most of the pane
   });
+
+  // The owner's ask (2026-12-01): a note holding a map does not show its own big title.
+  test('a note holding a block hides its inline title, in either view', async ({ page }) => {
+    await open(page);
+    await expect(page.locator('#solo .inline-title')).toBeHidden();
+    await expect(page.locator('#lp .inline-title')).toBeHidden();
+    const f = await page.evaluate(() => { const el = document.getElementById('solo'), r = el.getBoundingClientRect(); return { top: r.top + el.clientTop, height: el.clientHeight }; });
+    const r = await rootBox(page, 'block-f');
+    expect(r.y - f.top).toBeLessThan(80);   // the map starts near the top of the pane
+  });
 });
