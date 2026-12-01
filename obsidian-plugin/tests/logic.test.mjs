@@ -6,7 +6,7 @@ import { parseBlock, formatBlock } from '../src/block.js';
 import { parseWorkflows, findSheet, closeNames, resolvePath } from '../src/sheets.js';
 import { searchIndex, sheetOutline } from '../src/outline.js';
 import { questionStatsFor, decisionsFor } from '../src/questions.js';
-import { IFRAME_RE, toBlocks, toIframes } from '../src/convert.js';
+import { IFRAME_RE, toBlocks, toIframes, noteAllowed, spliceBlock } from '../src/convert.js';
 
 const raw = readFileSync(new URL('./fixtures/workflows.json', import.meta.url), 'utf8');
 const note = readFileSync(new URL('./fixtures/note.md', import.meta.url), 'utf8');
@@ -120,4 +120,45 @@ test('conversion keeps Windows line ends', () => {
 test('toIframes leaves a block it cannot read', () => {
   const t = 'x\n```atlas\nzoom: 2\n```\n';
   assert.deepEqual(toIframes(t), { text: t, count: 0 });
+});
+
+// Review I7: a fence closes only on a line of fence marks plus spaces or tabs (CommonMark).
+test('a fence line with a no-break space after it does not close the fence', () => {
+  const iframe = '<iframe src="http://localhost:5174/index.html?p=workflows#ds-bug-fix" width="100%" height="640"></iframe>';
+  const t = `before\n\`\`\`html\n\`\`\` \n${iframe}\n\`\`\`\nafter\n`;
+  assert.deepEqual(toBlocks(t), { text: t, count: 0 });
+  const tabbed = `\`\`\`html\nx\n\`\`\` \t\n${iframe}\n`;
+  assert.equal(toBlocks(tabbed).count, 1, 'spaces and tabs after a closer still close it');
+});
+
+// Review I5: the guard compares normalized paths, as the store does.
+test('noteAllowed refuses notes in the diagram folder however the setting is spelled', () => {
+  for (const setting of ['Attachments/wa/workflows.json', '/Attachments/wa/workflows.json', 'Attachments//wa/workflows.json/', 'Attachments\\wa\\workflows.json']) {
+    assert.equal(noteAllowed('Attachments/wa/Inside.md', setting), false, setting);
+    assert.equal(noteAllowed('Attachments/wa/deeper/Inside.md', setting), false, setting);
+    assert.equal(noteAllowed('Notes/Outside.md', setting), true, setting);
+    assert.equal(noteAllowed('Attachments/wa-other/Note.md', setting), true, setting);
+  }
+  assert.equal(noteAllowed('Attachments/wa/workflows.json', 'Attachments/wa/workflows.json'), false);
+  assert.equal(noteAllowed('Notes/Data.json', 'x/workflows.json'), false, 'only Markdown notes');
+  assert.equal(noteAllowed(null, 'x/workflows.json'), false);
+});
+
+// Review I6: replace a block only when the whole span, fences included, is what was rendered.
+test('spliceBlock replaces a verified block and keeps every other line end', () => {
+  const t = 'a\r\n```atlas\nsheet: typo\n```\r\nb\n';
+  const r = spliceBlock(t, { lineStart: 1, lineEnd: 3 }, 'sheet: ds-bug-fix', 'sheet: typo');
+  assert.equal(r.done, true);
+  assert.equal(r.text, 'a\r\n```atlas\nsheet: ds-bug-fix\n```\r\nb\n');
+});
+
+test('spliceBlock writes nothing when the block changed meanwhile', () => {
+  const grown = 'a\n```atlas\nsheet: typo\npath: added\n```\nb\n';
+  assert.deepEqual(spliceBlock(grown, { lineStart: 1, lineEnd: 3 }, 'sheet: x', 'sheet: typo'), { text: grown, done: false });
+  const moved = 'new line\na\n```atlas\nsheet: typo\n```\n';
+  assert.deepEqual(spliceBlock(moved, { lineStart: 1, lineEnd: 3 }, 'sheet: x', 'sheet: typo'), { text: moved, done: false });
+  const other = 'a\n```js\nsheet: typo\n```\n';
+  assert.deepEqual(spliceBlock(other, { lineStart: 1, lineEnd: 3 }, 'sheet: x', 'sheet: typo'), { text: other, done: false });
+  const short = 'a\n```atlas\nsheet: typo\n';
+  assert.deepEqual(spliceBlock(short, { lineStart: 1, lineEnd: 3 }, 'sheet: x', 'sheet: typo'), { text: short, done: false });
 });

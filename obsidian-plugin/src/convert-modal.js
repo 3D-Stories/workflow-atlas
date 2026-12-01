@@ -2,15 +2,11 @@
 // block. Every edit goes through editNote, the one vault.process call in the plugin, and it
 // refuses anything that is not a Markdown note outside the diagram folder.
 import { Modal, Notice } from 'obsidian';
-import { toBlocks, toIframes } from './convert.js';
+import { toBlocks, toIframes, noteAllowed, spliceBlock } from './convert.js';
 import { h, button } from './dom.js';
 
-const dirOf = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
-
 export function isNoteFile(file, settings) {
-  if (!file || typeof file.path !== 'string' || !file.path.endsWith('.md')) return false;
-  const dir = dirOf(settings.diagramPath);
-  return file.path !== settings.diagramPath && !(dir && file.path.startsWith(dir + '/'));
+  return !!file && noteAllowed(file.path, settings.diagramPath);
 }
 
 async function editNote(app, settings, file, fn) {
@@ -66,18 +62,10 @@ export class ConvertModal extends Modal {
   }
 }
 
-// Replace the lines lineStart..lineEnd of a note (one atlas block) with a new block body.
-// `expected` is the block's old text: if the note changed meanwhile, nothing is written.
+// Replace one atlas block of a note (lines lineStart..lineEnd) with a new block body.
+// `expected` is the block's old body: if the block changed meanwhile, nothing is written.
 export async function replaceBlock(app, settings, file, info, body, expected) {
   let done = false;
-  await editNote(app, settings, file, (text) => {
-    const eol = text.includes('\r\n') ? '\r\n' : '\n';
-    const lines = text.split(/\r?\n/);
-    const old = lines.slice(info.lineStart, info.lineEnd + 1).join('\n');
-    if (expected != null && !old.includes(expected.trim())) return text;
-    lines.splice(info.lineStart, info.lineEnd - info.lineStart + 1, '```atlas', ...body.split('\n'), '```');
-    done = true;
-    return lines.join(eol);
-  });
+  await editNote(app, settings, file, (text) => { const r = spliceBlock(text, info, body, expected); done = r.done; return r.text; });
   return done;
 }

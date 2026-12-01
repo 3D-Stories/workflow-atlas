@@ -12,7 +12,8 @@ function lines(text) {
   return out;
 }
 const fenceOf = (line) => { const m = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/); return m ? { mark: m[1], info: m[2].trim() } : null; };
-const closes = (line, open) => { const f = fenceOf(line); return !!f && f.mark[0] === open.mark[0] && f.mark.length >= open.mark.length && f.info === ''; };
+// A closing fence is fence marks followed only by spaces or tabs (CommonMark), never by a no-break space.
+const closes = (line, open) => { const m = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/); return !!m && m[1][0] === open.mark[0] && m[1].length >= open.mark.length; };
 
 export function toBlocks(text) {
   let count = 0, open = null;
@@ -61,4 +62,32 @@ function parseBody(body) {
   if (kept.length === 1) return { sheet: s[1], path: [] };
   const p = kept.length === 2 && kept[1].match(/^path: (\S+)$/);
   return p ? { sheet: s[1], path: p[1].split('/').filter(Boolean) } : null;
+}
+
+// Obsidian's normalizePath: one forward slash between parts, none at either end, no-break
+// spaces as spaces, NFC. The store reads the diagram file by this form, so the guard uses it too.
+const normPath = (p) => String(p).replace(/[\\/]+/g, '/').replace(/^\/+|\/+$/g, '').replace(/\u00a0|\u202f/g, ' ').normalize('NFC');
+
+// May the plugin edit this note? Only a Markdown note, and never one in the diagram's folder.
+export function noteAllowed(notePath, diagramPath) {
+  if (typeof notePath !== 'string' || !notePath.endsWith('.md')) return false;
+  const diagram = normPath(diagramPath), note = normPath(notePath);
+  const dir = diagram.includes('/') ? diagram.slice(0, diagram.lastIndexOf('/')) : '';
+  return note !== diagram && !(dir && note.startsWith(dir + '/'));
+}
+
+// Replace one atlas block (lines lineStart..lineEnd, both fences included) with a new body.
+// Writes only when that span is still an atlas block whose body is exactly `expected`, and
+// keeps the line ends of every other line.
+export function spliceBlock(text, info, body, expected) {
+  const all = lines(text), { lineStart: a, lineEnd: b } = info;
+  const open = all[a] && fenceOf(all[a][0]);
+  const same = (x, y) => x.length === y.length && x.every((l, i) => l === y[i]);
+  const trimEnd = (ls) => { const c = ls.slice(); while (c.length && c[c.length - 1] === '') c.pop(); return c; };
+  const ok = open && open.info === 'atlas' && b > a && b < all.length && closes(all[b][0], open) &&
+    same(trimEnd(all.slice(a + 1, b).map(([l]) => l)), trimEnd(String(expected).split(/\r?\n/)));
+  if (!ok) return { text, done: false };
+  const nl = all[a][1] || '\n';
+  const block = ['```atlas', ...body.split('\n'), '```'].join(nl) + all[b][1];
+  return { text: all.slice(0, a).map(([l, e]) => l + e).join('') + block + all.slice(b + 1).map(([l, e]) => l + e).join(''), done: true };
 }
