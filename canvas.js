@@ -42,6 +42,12 @@ export function createCanvas(viewportEl, opts = {}) {
   const onNav = opts.onNav || (() => {});       // breadcrumb / depth HUD callback
   const onEditingChange = opts.onEditingChange || (() => {});   // fires when edit mode flips (incl. auto-enable)
   const resolveSheet = opts.resolveSheet || (() => null);       // id → sheet object (for boardRef transclusion)
+  // readOnly (the Obsidian reader): no gesture changes a sheet, left-drag pans, and keys act only
+  // while the map itself has focus. The Atlas page never passes it, so its behaviour is unchanged.
+  const readOnly = !!opts.readOnly;
+  // Every listener on document/window goes through listen(), so destroy() can remove them all.
+  const globalListeners = [];
+  function listen(target, type, fn, o) { target.addEventListener(type, fn, o); globalListeners.push([target, type, fn, o]); }
   // The board a node opens INTO: its private inline board, else the board of the sheet it
   // MOUNTS via boardRef (transclusion). A mounted board is shown live but READ-ONLY here —
   // it's edited on its own sheet, so there's never ambiguity about which sheet a change saves.
@@ -76,8 +82,8 @@ export function createCanvas(viewportEl, opts = {}) {
   const invalidateBBox = (board) => bboxCache.delete(board);
 
   /* ---------- render loop (coalesced into one rAF) ---------- */
-  let rafPending = false;
-  function requestRender() { if (rafPending) return; rafPending = true; requestAnimationFrame(frame); }
+  let rafPending = false, rafId = 0;
+  function requestRender() { if (rafPending) return; rafPending = true; rafId = requestAnimationFrame(frame); }
 
   // Promote `.world` to a GPU layer ONLY while a gesture is in flight, then drop the
   // promotion ~180ms after it settles. A permanently `will-change`d layer is rasterized
@@ -447,7 +453,7 @@ export function createCanvas(viewportEl, opts = {}) {
     const cx = e.clientX, cy = e.clientY;
     const nodeEl = e.target.closest && e.target.closest('.node');
     if (nodeEl && nodeEl._node) {
-      const node = nodeEl._node, board = nodeEl.parentElement._board, ro = nodeEl.parentElement._readonly;
+      const node = nodeEl._node, board = nodeEl.parentElement._board, ro = readOnly || nodeEl.parentElement._readonly;
       const items = [];
       if (boardOf(node)) items.push({ label: node.boardRef ? '⤢ Enter shared component' : '⤢ Dive into chart', run: () => zoomToNode(node, nodeEl) });
       if (ro) {                                  // a card inside a mounted component: navigation only — edit it on its own sheet
@@ -465,7 +471,7 @@ export function createCanvas(viewportEl, opts = {}) {
     } else {
       const roBoard = activeBoardElAt(cx, cy);
       const items = [];
-      if (!(roBoard && roBoard._readonly)) items.push({ label: '＋ Add node here', run: () => { ensureEditing(); createNodeAt(cx, cy); } });
+      if (!readOnly && !(roBoard && roBoard._readonly)) items.push({ label: '＋ Add node here', run: () => { ensureEditing(); createNodeAt(cx, cy); } });
       items.push({ label: '⤢ Fit to view', run: () => fit() });
       if (focusStack.length) items.push({ sep: true }, { label: '↑ Climb out one level', run: () => popFocusAndFit() });
       buildCtx(cx, cy, items);
@@ -485,6 +491,7 @@ export function createCanvas(viewportEl, opts = {}) {
     // Letting it through is essential: otherwise we'd return before recording lastX/lastY, and
     // the first pan move would diff against a stale anchor, making the layout leap to the cursor.
     if (e.target !== viewportEl && e.target.closest && !e.target.closest('.world')) return;
+    if (readOnly) viewportEl.focus({ preventScroll: true });   // keys act only while the map has focus
     // Space-drag or middle-button always PANS — the only way to slide the canvas when a
     // node fills the screen (exactly the deep-zoom state) without moving the node.
     if (e.button === 1 || (e.button === 0 && spaceHeld)) {
@@ -516,14 +523,15 @@ export function createCanvas(viewportEl, opts = {}) {
       if (moved <= 4) { lastX = e.clientX; lastY = e.clientY; return; }
       // Left-drag on a node moves it; left-drag on empty space draws a SELECTION BOX
       // (panning is middle-mouse / space only — set above in pointerdown).
-      mode = (editing && pending && !pending.boardEl._readonly) ? 'drag' : 'marquee';   // mounted boards don't move their cards
+      mode = readOnly ? 'pan' : ((editing && pending && !pending.boardEl._readonly) ? 'drag' : 'marquee');   // mounted boards don't move their cards
+      if (mode === 'pan') viewportEl.classList.add('grabbing');
       if (mode === 'drag') {
         pending.rawX = pending.node.x; pending.rawY = pending.node.y;   // unsnapped anchor
         // dragging a node that's part of a marquee selection moves the whole group; dragging
         // an unselected node drops the marquee and moves just that node.
         if (selset && selset.board === pending.boardEl._board && selset.nodes.has(pending.node)) pending.group = [...selset.nodes].map((n) => ({ n, x0: n.x, y0: n.y }));
         else clearMarqueeSel();
-      } else { startMarquee(); }
+      } else if (mode === 'marquee') { startMarquee(); }
       grabPointer(e);                              // the gesture is real now → capture so it tracks off-element
     }
     if (mode === 'pan') { cam.x += dx; cam.y += dy; promoteWorld(); requestRender(); }
@@ -628,22 +636,29 @@ export function createCanvas(viewportEl, opts = {}) {
     const titleEl = e.target.closest && e.target.closest('.node-title');
     if (editing && nodeEl && titleEl && !nodeEl.parentElement._readonly) { beginTitleEdit(titleEl, nodeEl._node, nodeEl); return; }
     if (nodeEl) { zoomToNode(nodeEl._node, nodeEl); return; }   // dive into the node (re-roots if it has a chart)
+    if (readOnly) return;
     // Empty canvas → drop a node right where you clicked, in the focused board, at any zoom and even
     // outside the board's tight bounds. Auto-enables edit so you can immediately drag/rename it.
     ensureEditing(); createNodeAt(e.clientX, e.clientY);
   });
   // Track Space for space-to-pan (ignored while typing). preventDefault stops the page scroll.
-  document.addEventListener('keydown', (e) => {
+  const mapHasFocus = () => viewportEl.contains(document.activeElement);
+  listen(document, 'keydown', (e) => {
+    if (readOnly && !mapHasFocus()) return;
     if (e.code === 'Space' && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && !e.target.isContentEditable) {
-      spaceHeld = true; if (e.target === document.body) e.preventDefault();
+      spaceHeld = true; if (e.target === document.body || (readOnly && e.target === viewportEl)) e.preventDefault();
     }
   });
-  document.addEventListener('keyup', (e) => { if (e.code === 'Space') spaceHeld = false; });
+  listen(document, 'keyup', (e) => { if (e.code === 'Space') spaceHeld = false; });
+  if (readOnly) {
+    viewportEl.tabIndex = 0;
+    viewportEl.addEventListener('keydown', (e) => { if (e.key === 'Escape') { viewportEl.blur(); spaceHeld = false; } });
+  }
 
   // Inline node-title editing: make the .node-title contentEditable, commit on Enter/blur,
   // revert on Escape. `el._editing` suppresses paintNode so a re-render can't clobber the text.
   function beginTitleEdit(titleEl, node, el) {
-    if (el._editing) return;
+    if (readOnly || el._editing) return;
     titleEditing = true; el._editing = true;
     let done = false;
     titleEl.setAttribute('contenteditable', 'true');
@@ -766,6 +781,7 @@ export function createCanvas(viewportEl, opts = {}) {
   }
 
   function createNodeAt(clientX, clientY, opts = {}) {
+    if (readOnly) return;
     const boardEl = activeBoardElAt(clientX, clientY);
     if (!boardEl || !boardEl._board || !Number.isFinite(boardEl._eff) || boardEl._eff <= 0) return;  // not painted yet
     if (boardEl._readonly) { toast('shared component — edit it on its own sheet'); return; }
@@ -1027,15 +1043,16 @@ export function createCanvas(viewportEl, opts = {}) {
     // Re-enter a deep focus carried by the URL (back/forward, deep link, reload) — graceful if pruned.
     const focus = opts.focus || [];
     if (focus.length && boardAtPath(active.board, focus, boardOf) !== active.board) focusToPath(focus, { instant: true, cause: 'load' });
-    if (healed) onChange(sheet.id);   // persist the healed coordinates
+    if (healed && !readOnly) onChange(sheet.id);   // persist the healed coordinates
   }
-  function setEditing(b) { if (editing === b) return; editing = b; viewportEl.classList.toggle('editing', b); onEditingChange(b); requestRender(); }
+  function setEditing(b) { if (readOnly || editing === b) return; editing = b; viewportEl.classList.toggle('editing', b); onEditingChange(b); requestRender(); }
   function ensureEditing() { if (!editing) setEditing(true); }   // mutating actions (add/rename) imply edit mode
   function refresh() {                                   // after an inspector edit mutated the selected node
     if (selection && selection.board) { invalidateBBox(selection.board); const be = boardElOf(selection.board); if (be) be._edgeSig = null; }
     requestRender();
   }
   function deleteSelected() {
+    if (readOnly) return;
     if (selset && selset.nodes.size) {              // marquee multi-selection → delete every node + its edges
       const board = selset.board;
       const be0 = boardElOf(board); if (be0 && be0._readonly) { toast('shared component — edit it on its own sheet'); return; }
@@ -1060,6 +1077,7 @@ export function createCanvas(viewportEl, opts = {}) {
     selection = null; onSelect(null); onChange(active.id); requestRender();
   }
   function addSubchart() {
+    if (readOnly) return;
     if (!selection || selection.kind !== 'node') return;
     const node = selection.node;
     if (node.boardRef) { toast('this card mounts a shared component — detach it first to add a private chart'); return; }
@@ -1077,10 +1095,22 @@ export function createCanvas(viewportEl, opts = {}) {
   // Public climb: pop one level and glide the parent into view (the auto-pop path stays seamless).
   function popFocusAndFit() { if (popFocus('user')) { zoomToFitFocus(0.9); return true; } return false; }
 
-  window.addEventListener('resize', requestRender);
+  listen(window, 'resize', requestRender);
+
+  // Tear down everything this canvas added outside its own viewport, and stop its timers, so an
+  // Obsidian note can mount and unmount maps without leaking listeners or a running frame loop.
+  function destroy() {
+    hideCtx();
+    for (const [target, type, fn, o] of globalListeners.splice(0)) target.removeEventListener(type, fn, o);
+    if (tween) { cancelAnimationFrame(tween); tween = null; }
+    if (rafPending) { cancelAnimationFrame(rafId); rafPending = false; }
+    clearTimeout(wcTimer); clearTimeout(toastTimer);
+    active = null; focusBoard = null; selection = null; selset = null;
+    world.replaceChildren();
+  }
 
   return {
-    load, setEditing, refresh, fit, deleteSelected, addSubchart, zoomToNode,
+    load, destroy, setEditing, refresh, fit, deleteSelected, addSubchart, zoomToNode,
     getSelection: () => selection || (selset && selset.nodes.size ? { kind: 'multi', board: selset.board, nodes: selset.nodes } : null), clearSelection,
     // infinite-zoom navigation
     popFocus: popFocusAndFit, getNav, focusPath: focusToPath, createNodeAtViewCenter,
