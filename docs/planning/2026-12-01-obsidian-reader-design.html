@@ -1,0 +1,619 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="design-doc-publish">
+<title>Workflow Atlas reader for Obsidian</title>
+<style>
+:root{--bg:#12181c;--surface:#1a2228;--ink:#e7edf0;--ink-2:#a8b6bd;--ink-3:#76858f;
+--line:#2a353c;--accent:#2dd4bf;--code:#232d34}
+:root[data-theme=dark]{--bg:#12181c;--surface:#1a2228;--ink:#e7edf0;--ink-2:#a8b6bd;
+--ink-3:#76858f;--line:#2a353c;--accent:#2dd4bf;--code:#232d34}
+:root[data-theme=light]{--bg:#f6f7f8;--surface:#fff;--ink:#1a2126;--ink-2:#4b5a63;
+--ink-3:#667279;--line:#dde3e6;--accent:#0f766e;--code:#eef1f3}
+@media print{:root,:root[data-theme=dark]{--bg:#f6f7f8;--surface:#fff;--ink:#1a2126;
+--ink-2:#4b5a63;--ink-3:#667279;--line:#dde3e6;--accent:#0f766e;--code:#eef1f3}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+font:15px/1.6 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:900px;margin:0 auto;padding:0 20px 72px}
+header{padding:40px 0 18px;border-bottom:1px solid var(--line);margin-bottom:20px}
+.eyebrow{color:var(--accent);font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase}
+h1{font-size:clamp(22px,4vw,30px);margin:.3em 0;font-weight:750;letter-spacing:-.02em}
+h2{font-size:19px;font-weight:700;margin:1.4em 0 .4em}
+h3{font-size:16px;font-weight:650;margin:1.2em 0 .3em}
+p,li{color:var(--ink-2)}
+code{background:var(--code);border-radius:4px;padding:1px 5px;font:12.5px/1.4 ui-monospace,Menlo,Consolas,monospace}
+pre{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:12px 14px;overflow-x:auto}
+pre code{background:none;padding:0}
+blockquote{border-left:3px solid var(--accent);margin:.6em 0;padding:.2em 0 .2em 14px;color:var(--ink-3)}
+table{border-collapse:collapse;width:100%;margin:.6em 0;font-size:13.5px}
+th,td{text-align:left;padding:8px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+.telemetry th{white-space:nowrap;color:var(--ink-3);width:1%}
+.telemetry-section{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:4px 18px 14px;margin-top:24px}
+footer{margin-top:40px;padding-top:16px;border-top:1px solid var(--line);color:var(--ink-3);font-size:12.5px}
+
+/* #WIDE-TABLE: a table is the one block that cannot be made narrower by wrapping.
+   Its columns have a minimum width, and `width:100%` does not stop that minimum
+   exceeding the viewport. MEASURED on the q4-vs-q5 report at a 390px viewport:
+   16 tables, the widest 400px, pushing the WHOLE PAGE 30px sideways. `pre` already
+   scrolled internally; `table` did not.
+   This lives in the COMPONENT layer, not in `_STYLE`, deliberately. `_STYLE` is the
+   stylesheet AC5 freezes and `plain` carries it with no layer on top, so a rule added
+   there would re-baseline a frozen promise to fix a report-style page. */
+@media (max-width:560px){table{display:block;width:auto;max-width:100%;overflow-x:auto}}
+/* A long inline code span (a file path, a command) wraps instead of widening the page.
+   MEASURED on a design page at a 390px viewport: two paths in list items made it 447px wide.
+   `break-word`, not `anywhere`: both fixed the page, but `anywhere` changes min-content, so at
+   1440px it broke 18 code spans in table cells that fit before, and `break-word` changed none.
+   `pre` keeps white-space:pre and its own scroll. Same layer as the table rule, same reason. */
+code{overflow-wrap:break-word}
+
+:root{--sev-crit:#f87171;--sev-crit-bg:#3b1717;--sev-high:#fb923c;--sev-high-bg:#3a2410;--sev-med:#fbbf24;--sev-med-bg:#302a14;--sev-low:#a8b6bd;--sev-low-bg:#232d34;--req-c:#2dd4bf;--req-c-bg:#123531}
+:root[data-theme=dark]{--sev-crit:#f87171;--sev-crit-bg:#3b1717;--sev-high:#fb923c;--sev-high-bg:#3a2410;--sev-med:#fbbf24;--sev-med-bg:#302a14;--sev-low:#a8b6bd;--sev-low-bg:#232d34;--req-c:#2dd4bf;--req-c-bg:#123531}
+:root[data-theme=light]{--sev-crit:#b91c1c;--sev-crit-bg:#fdecec;--sev-high:#c2410c;--sev-high-bg:#fdeee2;--sev-med:#955a06;--sev-med-bg:#f8f2e2;--sev-low:#4b5a63;--sev-low-bg:#eef1f3;--req-c:#0f766e;--req-c-bg:#e6f2f0}
+@media print{:root,:root[data-theme=dark]{--sev-crit:#b91c1c;--sev-crit-bg:#fdecec;--sev-high:#c2410c;--sev-high-bg:#fdeee2;--sev-med:#955a06;--sev-med-bg:#f8f2e2;--sev-low:#4b5a63;--sev-low-bg:#eef1f3;--req-c:#0f766e;--req-c-bg:#e6f2f0}}
+a{color:var(--accent)}
+.score{font:11.5px/1.4 ui-monospace,Menlo,Consolas,monospace;font-weight:700;background:var(--code);color:var(--accent);border-radius:5px;padding:1px 6px}
+.sev{font-size:11px;font-weight:700;letter-spacing:.03em;padding:1px 7px;border-radius:999px;text-transform:uppercase;white-space:nowrap}
+.sev-critical{color:var(--sev-crit);background:var(--sev-crit-bg)}
+.sev-high{color:var(--sev-high);background:var(--sev-high-bg)}
+.sev-medium{color:var(--sev-med);background:var(--sev-med-bg)}
+.sev-low{color:var(--sev-low);background:var(--sev-low-bg)}
+.req{font-size:11px;font-weight:700;letter-spacing:.03em;padding:1px 6px;border-radius:5px;color:var(--req-c);background:var(--req-c-bg)}
+.req-must-not,.req-should-not{color:var(--sev-crit);background:var(--sev-crit-bg)}
+.req-may{color:var(--ink-3);background:var(--code)}
+
+:root{--accent-soft:color-mix(in srgb,var(--accent) 12%,transparent)}
+.blk{margin:14px 0}
+.blk-stats{display:flex;flex-wrap:wrap;gap:10px}
+.blk-stats .blk-item{flex:1 1 130px;background:var(--surface);border:1px solid var(--line);
+border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:2px}
+.blk-stats .blk-value{font-size:22px;font-weight:750;letter-spacing:-.02em;color:var(--ink)}
+.blk-stats .is-accent .blk-value{color:var(--accent)}
+.blk-stats .blk-label{font:11px/1.3 ui-monospace,Menlo,Consolas,monospace;
+letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
+.blk-bar{display:block;height:4px;border-radius:999px;background:var(--code);margin-top:6px}
+.blk-bar .blk-fill{display:block;height:100%;border-radius:999px;background:var(--accent)}
+.blk-verdict .blk-row{display:flex;gap:10px;align-items:baseline;padding:8px 0;
+border-bottom:1px solid var(--line)}
+.blk-verdict .blk-row:last-child{border-bottom:0}
+.blk-verdict .blk-key{font:11px/1.4 ui-monospace,Menlo,Consolas,monospace;font-weight:700;
+letter-spacing:.06em;text-transform:uppercase;color:var(--accent);flex:0 0 auto;min-width:64px}
+.blk-verdict .blk-text{color:var(--ink);font-size:16px;font-weight:600}
+.blk-chips{display:flex;flex-wrap:wrap;gap:6px}
+.blk-chip{font-size:11px;font-weight:700;letter-spacing:.04em;padding:3px 9px;
+border-radius:999px;text-transform:uppercase;white-space:nowrap;
+color:var(--ink-2);background:var(--code);border:1px solid var(--line)}
+.blk-chip.is-done,.blk-chip.is-shipped,.blk-chip.is-merged{color:var(--req-c);
+background:var(--req-c-bg);border-color:transparent}
+.blk-chip.is-wip,.blk-chip.is-pending{color:var(--sev-med);background:var(--sev-med-bg);
+border-color:transparent}
+.blk-chip.is-blocked,.blk-chip.is-failed{color:var(--sev-crit);background:var(--sev-crit-bg);
+border-color:transparent}
+.blk-callout>.blk-callout{border-left:3px solid var(--ink-3);background:var(--code);
+border-radius:0 8px 8px 0;padding:10px 14px}
+.blk-callout .blk-title{font-weight:700;color:var(--ink);margin-bottom:.2em}
+.blk-callout p{margin:0;color:var(--ink-2)}
+.blk-callout .is-warn,.blk-callout .is-high{border-left-color:var(--sev-high);
+background:var(--sev-high-bg)}
+.blk-callout .is-stop,.blk-callout .is-critical{border-left-color:var(--sev-crit);
+background:var(--sev-crit-bg)}
+.blk-callout .is-note,.blk-callout .is-info{border-left-color:var(--accent)}
+.blk-legend dl{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;margin:0}
+.blk-legend dt{font:11px/1.6 ui-monospace,Menlo,Consolas,monospace;font-weight:700;
+letter-spacing:.05em;text-transform:uppercase;color:var(--ink-2);
+border-left:3px solid var(--ink-3);padding-left:8px}
+.blk-legend dt.is-done{border-left-color:var(--req-c)}
+.blk-legend dt.is-blocked{border-left-color:var(--sev-crit)}
+.blk-legend dt.is-solid{border-left-color:var(--accent)}
+/* #171: the rest of the status vocabulary. Three tokens had a colour and the other ten did
+   not, so a legend whose keys happened to be `crit`/`warn`/`ok`/`note` — the four a roadmap
+   actually uses — rendered four identical grey bars. A legend exists to say what a colour
+   means, and that one could not: every row looked the same as every other.
+   Measured on the live `rawgentic-plan-graph` page before the fix.
+   Grouped to match `.blk-chip` above rather than invented here, so a legend key and a chip
+   carrying the same word cannot disagree about its colour. */
+.blk-legend dt.is-shipped,.blk-legend dt.is-merged,.blk-legend dt.is-ok{
+border-left-color:var(--req-c)}
+.blk-legend dt.is-failed,.blk-legend dt.is-crit{border-left-color:var(--sev-crit)}
+.blk-legend dt.is-wip,.blk-legend dt.is-pending,.blk-legend dt.is-active,
+.blk-legend dt.is-warn{border-left-color:var(--sev-med)}
+/* `note` and `planned` are deliberately absent: they are the declared NEUTRAL states, and the
+   base rule's `--ink-3` is their colour. Adding a rule here would be the same mistake in
+   reverse — see `_PHASE_STATE_NEUTRAL`. A key outside the vocabulary entirely (`solid` above,
+   or a line style in a module map) also keeps the neutral bar, correctly: the legend's key
+   space is open by design, and only the status words carry a status colour. */
+.blk-legend dd{margin:0;color:var(--ink-2);font-size:13.5px}
+.blk-meter{display:grid;grid-template-columns:1fr auto;gap:2px 12px;margin:8px 0}
+.blk-meter .blk-label{color:var(--ink-2);font-size:13.5px}
+.blk-meter .blk-value{font:12px/1.4 ui-monospace,Menlo,Consolas,monospace;color:var(--ink-3)}
+.blk-meter .blk-track{grid-column:1/-1;height:6px;border-radius:999px;background:var(--code);
+overflow:hidden}
+.blk-meter .blk-fill{display:block;height:100%;background:var(--accent)}
+.blk-meter.is-accent .blk-fill{background:var(--accent)}
+.blk-findings .blk-finding{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;
+padding:10px 0;border-bottom:1px solid var(--line)}
+.blk-findings .blk-finding:last-child{border-bottom:0}
+.blk-sev{font-size:10.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;
+padding:2px 7px;border-radius:999px;white-space:nowrap;align-self:start;
+color:var(--sev-low);background:var(--sev-low-bg)}
+.is-critical>.blk-sev{color:var(--sev-crit);background:var(--sev-crit-bg)}
+.is-high>.blk-sev{color:var(--sev-high);background:var(--sev-high-bg)}
+.is-medium>.blk-sev{color:var(--sev-med);background:var(--sev-med-bg)}
+.blk-findings .blk-title{font-weight:650;color:var(--ink)}
+.blk-findings .blk-text{grid-column:2;color:var(--ink-2);font-size:13.5px}
+.blk-prov{grid-column:2;font:11.5px/1.5 ui-monospace,Menlo,Consolas,monospace;
+color:var(--ink-3)}
+.blk-steps ol,.blk-steps{margin:0;padding:0;list-style:none}
+.blk-step{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;padding:9px 0;
+border-bottom:1px solid var(--line)}
+.blk-step:last-child{border-bottom:0}
+.blk-step .blk-n{font:11.5px/1.5 ui-monospace,Menlo,Consolas,monospace;font-weight:700;
+color:var(--accent);align-self:start}
+.blk-step .blk-title{font-weight:650;color:var(--ink)}
+.blk-step .blk-text{grid-column:2;color:var(--ink-2);font-size:13.5px}
+.blk-nodes ul{list-style:none;margin:0;padding:0}
+.blk-nodes ul ul{margin-left:18px;padding-left:14px;border-left:1px solid var(--line)}
+.blk-node{background:var(--surface);border:1px solid var(--line);border-radius:8px;
+padding:7px 11px;margin:6px 0;display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline}
+/* A child list lives INSIDE its parent <li>, so on a flex parent it becomes a flex
+   SIBLING of the label and renders beside it instead of beneath. Found by looking at a
+   rendered three-level tree, not by reading the markup. */
+.blk-node>ul{flex-basis:100%;margin-top:6px}
+/* Two roots in ONE nodes block are a before/after pair; a template opts in by
+   gridding this top-level list. Two separate fences cannot pair — each is its
+   own wrapper with a single child. */
+.blk-nodes>ul{display:grid;gap:0 16px}
+.blk-node .blk-label{font-weight:650;color:var(--ink)}
+.blk-node .blk-text{color:var(--ink-3);font:11.5px/1.5 ui-monospace,Menlo,Consolas,monospace}
+.blk-edge{flex-basis:100%;font:10.5px/1.4 ui-monospace,Menlo,Consolas,monospace;
+letter-spacing:.05em;text-transform:uppercase;color:var(--accent)}
+.blk-edge.is-proposed{color:var(--ink-3);border-bottom:1px dashed var(--ink-3);
+align-self:start;display:inline-block;flex-basis:auto}
+.blk-provenance dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0;
+font-size:13px}
+.blk-provenance dt{font:11px/1.5 ui-monospace,Menlo,Consolas,monospace;font-weight:700;
+letter-spacing:.05em;text-transform:uppercase;color:var(--ink-3)}
+.blk-provenance dd{margin:0;color:var(--ink-2)}
+
+body.tpl-design{background:radial-gradient(1200px 600px at 50% -10%,rgba(124,156,255,.10),transparent 60%),var(--bg)}
+.tpl-design .wrap{max-width:1080px;padding:0 clamp(16px,4vw,32px) 64px}
+.tpl-design header{padding:clamp(24px,4vw,56px) 0 12px;border-bottom:none;margin-bottom:18px}
+.tpl-design h1{font-size:clamp(26px,3.4vw,40px)}
+.tpl-design h2{font-size:20.8px;margin:1.9em 0 .6em}
+
+/* #76 — the frame's companions only. Two rules, deliberately few.
+   An earlier draft of this PR also added a two-column `.dz-options` grid "so the wide measure
+   pays for itself". Both wrong: the grid was DEAD (the `.dz-options` rule further down sets
+   `display:block` at equal specificity and later source order), and it contradicted a decision
+   this file already records — cards stack FULL WIDTH because "a trade-off you have to READ is
+   not a 220px tile". The width pays for itself inside each card, where the for/against grid is
+   two columns and needs the room. Deleted rather than reconciled. */
+.tpl-design h1{line-height:1.2;max-width:22ch}
+.tpl-design header .eyebrow{font-size:11px;letter-spacing:.14em}
+.tpl-design .dz-lead{background:var(--surface);border:1px solid var(--line);
+border-left:4px solid var(--accent);border-radius:12px;padding:4px 20px 14px;margin:6px 0 26px}
+.tpl-design .dz-lead>p:first-child{font-size:17.5px;line-height:1.55;color:var(--ink);font-weight:550}
+/* Option cards. Stacked full-width, because a trade-off you have to READ is not a 220px tile;
+   the shared layer's flex row is overridden here at higher specificity. */
+.tpl-design .dz-options{margin:22px 0;display:block;counter-reset:dz-opt}
+.tpl-design .dz-options .blk-opt{counter-increment:dz-opt;display:grid;gap:10px 14px;
+grid-template-columns:1fr 1fr;grid-template-areas:"head head" "pro con";
+background:var(--surface);border:1px solid var(--line);border-radius:14px;
+padding:16px 18px;margin:0 0 16px;flex:none}
+.tpl-design .dz-options .blk-opt>.blk-title{grid-area:head;display:flex;gap:12px;
+align-items:baseline;font-size:19px;letter-spacing:-.01em;margin:0}
+.tpl-design .dz-options .blk-opt>.blk-title::before{content:counter(dz-opt,decimal-leading-zero);
+font:700 22px/1.1 ui-monospace,Menlo,Consolas,monospace;color:var(--accent);flex:none}
+.tpl-design .dz-options .blk-for{grid-area:pro;background:var(--req-c-bg);
+border:1px solid var(--line);border-radius:10px;padding:9px 12px;font-size:13.5px}
+.tpl-design .dz-options .blk-against{grid-area:con;background:var(--sev-high-bg);
+border:1px solid var(--line);border-radius:10px;padding:9px 12px;font-size:13.5px}
+/* #134 SETTLED THE FOLLOW-UP THIS COMMENT USED TO NAME. It said these labels were CSS-generated
+   content, so not dependable semantic markup, that the reference uses real DOM text
+   (`<h4>Pros</h4>`), and that making it semantic "means changing the renderer, which moves every
+   style's bytes and so cannot ride in a per-template PR". That is exactly what #134 did: `_options`
+   now emits a real `.blk-lbl` element, every rich style's bytes moved, and `plain` did not.
+   So this is no longer a `::before` at all — it RESTYLES the markup label the renderer emits.
+   Only the typography is set here; the colours come from the shared layer, which reaches this
+   template because the wrapper carries both `blk-options` and `dz-options`. `text-transform`
+   keeps the visible form FOR/AGAINST while the accessible name stays the emitted "For"/"Against".
+   The space the renderer emits after the label collapses harmlessly against a block. */
+.tpl-design .dz-options .blk-lbl{display:block;font:700 10px/1.6
+ui-monospace,Menlo,Consolas,monospace;letter-spacing:.07em;text-transform:uppercase}
+/* Restated at (0,4,0): the card rule above is (0,3,0) and was silently beating the shared
+   `.blk-options .is-chosen` (0,2,0), so the chosen card lost its accent border. Measured. */
+.tpl-design .dz-options .blk-opt.is-chosen{border-color:var(--accent);border-width:2px}
+.tpl-design .dz-options .blk-opt.is-rejected{opacity:.72}
+.tpl-design .dz-options .is-chosen>.blk-title::after{content:"CHOSEN";font:700 10px/1.6
+ui-monospace,Menlo,Consolas,monospace;letter-spacing:.07em;color:var(--accent);
+border:1px solid var(--accent);border-radius:999px;padding:1px 8px;margin-left:auto;flex:none}
+@media(max-width:640px){.tpl-design .dz-options .blk-opt{grid-template-columns:1fr;
+grid-template-areas:"head" "pro" "con"}}
+/* A today/proposed pair is TWO ROOTS in one `nodes compare` block, so the
+   grid goes on the top-level list. Two separate fences cannot pair — each is
+   its own wrapper with a single child. */
+@media(min-width:720px){.tpl-design .dz-compare>ul{grid-template-columns:1fr 1fr}}
+.tpl-design .dz-compare{background:var(--code);border-radius:12px;padding:10px 14px}
+/* The verdict band — `.recommend` in the reference. A gradient wash rather than a flat fill, so
+   the decision reads as the page's conclusion and not as one more callout. */
+.tpl-design .dz-decision{margin:24px 0 8px}
+.tpl-design .dz-decision>.blk-callout{border:1px solid var(--accent);border-left-width:1px;
+border-radius:14px;padding:16px 18px;
+background:linear-gradient(180deg,var(--accent-soft),transparent)}
+.tpl-design .dz-decision>.blk-callout>.blk-title::before{content:"DECISION";display:block;
+font:700 10px/1.6 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.07em;color:var(--accent)}
+/* Trade-off table. Styled, deliberately NOT markered: a markdown table emits a bare <table> with
+   no hook, and `section_class` is not a table marker — using it would flip `design` into
+   sectioned rendering and demote its h2s. */
+.tpl-design table{border-collapse:collapse;width:100%;margin:14px 0}
+.tpl-design thead th{font:700 11px/1.6 ui-monospace,Menlo,Consolas,monospace;
+letter-spacing:.06em;text-transform:uppercase;color:var(--accent);
+border-bottom:2px solid var(--accent);text-align:left;padding:6px 10px}
+.tpl-design tbody td{padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+.tpl-design tbody tr:nth-child(even){background:var(--code)}
+.tpl-design h2{border-bottom:2px solid var(--accent);padding-bottom:.15em}
+
+/* An ordinary fenced listing, in a box with its language and a copy button. RICH ONLY —
+   `plain` carries no template CSS by definition and stays a bare <pre>. The box owns the
+   border, radius and ground that `pre` supplies on its own elsewhere, so the bar and the
+   listing share one outline instead of stacking two. */
+.doc-code{margin:0 0 14px;border:1px solid var(--line);border-radius:10px;
+background:var(--code);overflow:hidden}
+.doc-code-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;
+padding:5px 8px 5px 14px;border-bottom:1px solid var(--line)}
+.doc-code-lang{font:11.5px/1.4 ui-monospace,Menlo,Consolas,monospace;color:var(--ink-3);
+overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.doc-code-copy{flex:none;font:11.5px/1.4 ui-monospace,Menlo,Consolas,monospace;
+color:var(--ink-2);background:var(--surface);border:1px solid var(--line);border-radius:6px;
+padding:3px 10px;cursor:pointer}
+.doc-code-copy:hover{color:var(--accent);border-color:var(--accent)}
+.doc-code-copy:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.doc-code-copy[data-state=ok]{color:var(--accent);border-color:var(--accent)}
+.doc-code-copy[data-state=fail]{color:var(--ink-2);border-color:var(--ink-3)}
+.doc-code>pre{margin:0;border:0;border-radius:0;background:none}
+/* Paper cannot take a copy. Printing the control would print a button that does nothing. */
+@media print{.doc-code-copy{display:none}}
+
+/* An image is a thumbnail inside a link to the full image (#78). RICH ONLY: `plain` renders no
+   image. The box is capped at 300 px and at its own column, so a wide diagram can no longer run
+   past the edge of a phone-width page, and the image scales inside it. */
+.doc-img{display:inline-block;max-width:min(300px,100%);vertical-align:top;
+border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--surface)}
+.doc-img img{display:block;max-width:100%;height:auto}
+/* Only a thumbnail that opens the modal says "zoom". A linked image is a link, and keeps the
+   browser's own link cursor. */
+a.doc-img:not(.doc-img-link){cursor:zoom-in}
+.doc-img:hover{border-color:var(--accent)}
+.doc-img:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* The modal the script builds. Closed, the browser's own rule hides a dialog, so nothing here
+   sets `display`. The image shows at its own size and the box scrolls, which is what a phone
+   needs to read a wide diagram. A wide screen fits it to the viewport instead. */
+.doc-zoom{padding:0;border:1px solid var(--line);border-radius:10px;background:var(--surface);
+color:var(--ink);max-width:96vw;max-height:94vh;overflow:auto;cursor:zoom-out}
+.doc-zoom::backdrop{background:rgba(0,0,0,.72)}
+.doc-zoom-bar{position:sticky;top:0;left:0;display:flex;align-items:center;
+justify-content:space-between;gap:12px;padding:6px 8px 6px 14px;background:var(--surface);
+border-bottom:1px solid var(--line)}
+.doc-zoom-cap{margin:0;font-size:13px;line-height:1.4;color:var(--ink-2)}
+.doc-zoom-close{flex:none;font:600 15px/1 system-ui,sans-serif;color:var(--ink-2);
+background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:4px 10px;
+cursor:pointer}
+.doc-zoom-close:hover{color:var(--accent);border-color:var(--accent)}
+.doc-zoom-close:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.doc-zoom img{display:block;max-width:none;height:auto}
+@media (min-width:700px){.doc-zoom img{max-width:calc(96vw - 2px)}}
+/* Paper cannot open a modal, so a printed page shows the full image at its column's width. */
+@media print{.doc-img{max-width:100%;border:0}}
+
+.blk-options{display:flex;flex-wrap:wrap;gap:12px}
+.blk-options .blk-opt{flex:1 1 220px;background:var(--surface);border:1px solid var(--line);
+border-radius:12px;padding:12px 14px}
+.blk-options .is-chosen{border-color:var(--accent);border-width:2px}
+.blk-options .is-rejected{opacity:.72}
+.blk-options .blk-title{display:block;font-weight:700;margin-bottom:6px}
+.blk-options .blk-for,.blk-options .blk-against{display:block;font-size:13px}
+/* #134 — the stance label is MARKUP now (`_options` emits `.blk-lbl`), not `content:"+ "`/`"- "`
+   on a pseudo-element. Generated content is not dependable semantic markup, and keeping a copy
+   here beside the real one would both drift and double-announce. A word also beats a bare sign at
+   a glance and does not lean on colour alone — the argument `design.py` had already made for its
+   own labels. Styled, never hidden: with the glyphs gone, hiding this leaves no stance signal.
+
+   The gap between label and prose is a REAL SPACE in the markup, not a margin here. The old
+   `content:"+ "` carried its own trailing space; an early version of this dropped it and leaned on
+   `margin-right`, which separates the label visually while leaving the DOM text fused as
+   "Forfewest files" — so text extraction, copy-paste, and any consumer that concatenates text nodes
+   got the exact failure this change exists to prevent. One space does both jobs, so there is no
+   margin here to keep in sync with it. Found twice independently: in a browser, and by review. */
+.blk-options .blk-lbl{font-weight:700}
+.blk-options .blk-for .blk-lbl{color:var(--req-c)}
+.blk-options .blk-against .blk-lbl{color:var(--sev-high)}
+
+:root{--accent:#a8b2c2;}
+:root[data-theme=dark]{--accent:#a8b2c2;}
+:root[data-theme=light]{--accent:#5a657c;}
+@media print{:root,:root[data-theme=dark]{--accent:#5a657c;}}
+</style>
+</head>
+<body class="tpl-design">
+<div class="wrap">
+<header>
+<div class="eyebrow">design artifact · updated 2026-12-01 03:03 CST</div>
+<h1>Workflow Atlas reader for Obsidian</h1>
+
+</header>
+<main>
+<h2>Decision</h2>
+<p>Build an Obsidian plugin that draws an Atlas sheet inside a note, read-only, in Obsidian&#x27;s own look. It reads the diagram file straight from the vault, so a map shows even when the Atlas server is down. Editing stays in today&#x27;s Atlas page, which the plugin opens in a tab. The plugin never writes the diagram file.</p>
+<div class="blk blk-verdict"><div class="blk-row is-chosen"><span class="blk-key">chosen</span><span class="blk-text">Plugin 2, &quot;read in the note&quot;: a native read-only map with an outline toggle, plus an Insert picker.</span></div><div class="blk-row is-owner"><span class="blk-key">owner</span><span class="blk-text">Picked on 2026-12-01, with &quot;map, with a list toggle&quot;, &quot;sync maybe later&quot;, and the wheel rule below.</span></div><div class="blk-row is-size"><span class="blk-key">size</span><span class="blk-text">Medium. About 700 to 1,000 lines of plugin code, about 80 lines in canvas.js, and their tests. Both are estimates.</span></div></div>
+<div class="blk blk-chips"><span class="blk-chip is-wip">design</span><span class="blk-chip is-planned">nothing built</span><span class="blk-chip is-planned">editing in Obsidian</span></div>
+<p>The single change that makes it work: canvas.js learns a read-only mode, a clean-up call and a reload that keeps the view. Then the same drawing code that runs the Atlas page can run inside an Obsidian note without taking over the page.</p>
+<h2>Why</h2>
+<p>Today each note holds one line of HTML. It shows the Atlas web page inside a frame.</p>
+<p><a class="doc-img" href="assets/mockup-today.png"><img src="assets/mockup-today.png" alt="Today: the Atlas page in a frame"></a></p>
+<table>
+<thead><tr><th>Weight</th><th>Problem</th><th>What the owner sees</th></tr></thead>
+<tbody>
+<tr><td>high</td><td>The map needs the server</td><td>The frame is blank whenever the Atlas server is down, and on any other device.</td></tr>
+<tr><td>medium</td><td>Raw HTML in every note</td><td>A typo in the address gives a blank box, with no message.</td></tr>
+<tr><td>medium</td><td>A second title inside the frame</td><td>The frame repeats the title, a counter line and help text under the note&#x27;s own title.</td></tr>
+<tr><td>medium</td><td>A scroll bar inside the note</td><td>The frame height is a guess, set by a CSS snippet in the vault.</td></tr>
+</tbody>
+</table>
+<p>The owner wants the diagrams to look and behave like part of the note.</p>
+<h2>Goals, non-goals and anti-goals</h2>
+<table>
+<thead><tr><th>Id</th><th>Goal</th><th>Detail</th><th>Level</th></tr></thead>
+<tbody>
+<tr><td>G1</td><td>A note shows its sheet as a map, in Obsidian&#x27;s colours and fonts</td><td>No second title. The note&#x27;s own scroll bar is the only one.</td><td>must</td></tr>
+<tr><td>G2</td><td>The map shows from the vault file alone</td><td>No Atlas server needed to look at it.</td><td>must</td></tr>
+<tr><td>G3</td><td>Claude&#x27;s edits over MCP show live</td><td>The map redraws in place when the file changes, keeping the view.</td><td>must</td></tr>
+<tr><td>G4</td><td>An outline toggle shows the same sheet as a list of steps</td><td>Status in words, steps inside each box.</td><td>must</td></tr>
+<tr><td>G5</td><td>&quot;Insert workflow&quot; adds a sheet by searching its title</td><td>No sheet ids to remember.</td><td>must</td></tr>
+<tr><td>G6</td><td>&quot;Open in Atlas&quot; opens today&#x27;s editing page in a tab</td><td>On the same sheet and box.</td><td>should</td></tr>
+<tr><td>G7</td><td>The workflow notes convert from the iframe line, and back again</td><td>A preview first, one note or all.</td><td>should</td></tr>
+</tbody>
+</table>
+<table>
+<thead><tr><th>Id</th><th>Non-goal</th><th>Why</th><th>Level</th></tr></thead>
+<tbody>
+<tr><td>N1</td><td>Editing inside Obsidian</td><td>Sheets are made by a script, so hand edits are lost on its next run.</td><td>must-not</td></tr>
+<tr><td>N2</td><td>Any change to server.mjs or to MCP</td><td>The vault setup forbids it today.</td><td>must-not</td></tr>
+<tr><td>N3</td><td>Syncing the vault to other devices</td><td>Not now. G2 keeps it possible.</td><td>should-not</td></tr>
+<tr><td>N4</td><td>Fixing the existing save race in the Atlas page</td><td>Proposed as its own follow-up, below.</td><td>should-not</td></tr>
+</tbody>
+</table>
+<table>
+<thead><tr><th>Id</th><th>Anti-goal: a failure even if it works</th><th>Detail</th></tr></thead>
+<tbody>
+<tr><td>A1</td><td>The plugin writes the diagram file</td><td>Any write path at all is a failure, even an unused one.</td></tr>
+<tr><td>A2</td><td>Keys typed in a note move a map</td><td>Space, arrows and Backspace belong to the editor unless the map has focus.</td></tr>
+<tr><td>A3</td><td>Plugin CSS changes anything outside its own blocks</td><td>Every rule is scoped to the plugin&#x27;s container.</td></tr>
+<tr><td>A4</td><td>A new network port, proxy route or public address</td><td>The Atlas server stays private, as today.</td></tr>
+</tbody>
+</table>
+<h2>Approaches</h2>
+<div class="blk blk-options dz-options"><div class="blk-opt"><span class="blk-title">1 · Insert helper only</span><span class="blk-for"><span class="blk-lbl">For</span> Small. Search by title, it types today&#x27;s iframe line. Turning it off changes nothing.</span><span class="blk-against"><span class="blk-lbl">Against</span> The look, the inner title and &quot;blank without the server&quot; all stay.</span></div><div class="blk-opt is-chosen"><span class="blk-title">2 · Read in the note</span><span class="blk-for"><span class="blk-lbl">For</span> Native map in Obsidian&#x27;s look, shows without the server, live MCP updates, includes the picker.</span><span class="blk-against"><span class="blk-lbl">Against</span> Medium. canvas.js needs a read-only mode, a clean-up call and a reload that keeps the view. Re-check at each Atlas update.</span></div><div class="blk-opt is-rejected"><span class="blk-title">3 · Edit in an Obsidian tab</span><span class="blk-for"><span class="blk-lbl">For</span> Full editing in Obsidian, a Workflows side panel.</span><span class="blk-against"><span class="blk-lbl">Against</span> Large. Needs one guarded writer for the file and a server.mjs change. Hand edits are lost when the script reruns.</span></div></div>
+<p>Plugin 3 was rejected for two reasons. The sheets are generated: the Bug fix note says to change the generator script and rerun it, never the diagram file. And no safe single writer exists today (see &quot;Found on the way&quot;).</p>
+<h2>What the owner sees</h2>
+<p><a class="doc-img" href="assets/mockup-plugin2-reader.png"><img src="assets/mockup-plugin2-reader.png" alt="Plugin 2: the map drawn inside the note"></a></p>
+<p>The mockups are sketches of the layout. The boxes themselves are drawn by canvas.js, exactly as the Atlas page draws them today.</p>
+<p>A note holds a short code block named <code>atlas</code> instead of the iframe line:</p>
+<div class="doc-code"><div class="doc-code-bar"><span class="doc-code-lang">atlas</span><button class="doc-code-copy" type="button" hidden>Copy</button></div><pre><code>sheet: ds-full-game-build
+path: ring-loop</code></pre></div>
+<p><code>path</code> is optional. It opens the map zoomed into that box, like today&#x27;s <code>#sheet/node</code> address.</p>
+<div class="blk blk-nodes"><ul><li class="blk-node"><span class="blk-label">The atlas block</span><ul><li class="blk-node"><span class="blk-label">Bar</span><span class="blk-text">sheet title, status counts, Fit, Outline, Open in Atlas</span></li><li class="blk-node"><span class="blk-label">Map</span><span class="blk-text">read-only, drawn by canvas.js, pan and zoom, double-click dives in</span></li><li class="blk-node"><span class="blk-label">Outline</span><span class="blk-text">the same sheet as a list, status in words, click to zoom the map</span></li><li class="blk-node"><span class="blk-label">Detail strip</span><span class="blk-text">the selected box: title, status, steps inside, next box</span></li></ul></li></ul></div>
+<h3>The mouse wheel</h3>
+<p>The owner&#x27;s rule, 2026-12-01: the pointer decides.</p>
+<table>
+<thead><tr><th>Pointer</th><th>The wheel</th></tr></thead>
+<tbody>
+<tr><td>Over the map</td><td>Zooms the map, and dives into a box or climbs out, as in the Atlas page today.</td></tr>
+<tr><td>Anywhere else in the note</td><td>Scrolls the note.</td></tr>
+</tbody>
+</table>
+<p>The map never shows a scroll bar of its own. This is canvas.js&#x27;s current wheel behaviour, so it needs no extra change.</p>
+<p>When the Atlas server is stopped, the map still shows. Only &quot;Open in Atlas&quot; is affected, and the bar says so.</p>
+<p><a class="doc-img" href="assets/mockup-plugin2-server-down.png"><img src="assets/mockup-plugin2-server-down.png" alt="Plugin 2 with the Atlas server stopped"></a></p>
+<p>The &quot;Insert workflow&quot; command searches all sheets and every box that has steps inside, showing the path.</p>
+<p><a class="doc-img" href="assets/mockup-plugin1-insert.png"><img src="assets/mockup-plugin1-insert.png" alt="The Insert workflow picker"></a></p>
+<h2>How it works</h2>
+<div class="blk blk-nodes"><ul><li class="blk-node"><span class="blk-label">Obsidian plugin (obsidian-plugin/ in this repo)</span><ul><li class="blk-node"><span class="blk-label">main.js</span><span class="blk-text">built by esbuild from src/, imports ../canvas.js and ../shared/</span></li><li class="blk-node"><span class="blk-label">Code block renderer</span><span class="blk-text">one per atlas block, cleaned up when the note closes</span></li><li class="blk-node"><span class="blk-label">File watcher</span><span class="blk-text">vault events on the diagram file, debounced</span></li><li class="blk-node"><span class="blk-label">Commands</span><span class="blk-text">Insert workflow, Convert iframes, Convert back</span></li><li class="blk-node"><span class="blk-label">Settings</span><span class="blk-text">diagram file path, project name, Atlas page address</span></li></ul></li><li class="blk-node"><span class="blk-label">canvas.js (shared with the Atlas page)</span><ul><li class="blk-node"><span class="blk-label">readOnly option</span><span class="blk-text">blocks every gesture that changes a sheet ~</span></li><li class="blk-node"><span class="blk-label">destroy()</span><span class="blk-text">removes document and window listeners and timers ~</span></li><li class="blk-node"><span class="blk-label">reload that keeps the view</span><span class="blk-text">new sheet data, same camera, focus and selection ~</span></li></ul></li><li class="blk-node"><span class="blk-label">workflows.json in the vault</span><span class="blk-text">read only, never written</span></li><li class="blk-node"><span class="blk-label">Atlas server</span><span class="blk-text">unchanged, still serves the editing page and MCP</span></li></ul></div>
+<h3>canvas.js changes</h3>
+<p>The owner&#x27;s vault rules allow changes to <code>canvas.js</code>, <code>styles.css</code> and <code>shared/</code> in this fork, and never to <code>server.mjs</code>. Each change is an option the Atlas page does not pass, so the page behaves as today. They are written so they could go upstream later. No upstream pull request is part of this work.</p>
+<table>
+<thead><tr><th>Id</th><th>Change</th><th>Detail</th><th>Level</th></tr></thead>
+<tbody>
+<tr><td>C1</td><td>Add opts.readOnly</td><td>When true, drag, resize, rename, add, delete, connect and edit mode all do nothing. onChange never fires.</td><td>must</td></tr>
+<tr><td>C2</td><td>Add destroy()</td><td>Removes every listener canvas.js added to document and window, and stops its timers.</td><td>must</td></tr>
+<tr><td>C3</td><td>Keys only with focus</td><td>Space-pan and other keys act only when the map has focus. Esc or a click outside releases it.</td><td>must</td></tr>
+<tr><td>C4</td><td>Add a reload that keeps the view</td><td>Takes new sheet data and keeps the camera and focus path. It finds the selection again by its id path. Today load() refits, returns to the top and clears the selection (canvas.js load).</td><td>must</td></tr>
+<tr><td>C5</td><td>The Atlas page is unchanged</td><td>Without the new options, behaviour is what it is today. The existing tests pass.</td><td>must</td></tr>
+</tbody>
+</table>
+<h3>Reading and refreshing</h3>
+<table>
+<thead><tr><th>Id</th><th>Rule</th><th>Detail</th><th>Level</th></tr></thead>
+<tbody>
+<tr><td>R1</td><td>Read the diagram file with the vault adapter</td><td>Default path <code>Attachments/workflow-atlas/projects/workflows/workflows.json</code>, set in settings.</td><td>must</td></tr>
+<tr><td>R2</td><td>Migrate each sheet the way app.js does</td><td>migrateSheet from shared/migrate.js, on a private copy.</td><td>must</td></tr>
+<tr><td>R3</td><td>Resolve mounted boards</td><td>Pass resolveSheet so a box that mounts another sheet shows it, read-only.</td><td>must</td></tr>
+<tr><td>R4</td><td>On a parse error, keep the last good map</td><td>Show the file path and the error under the bar.</td><td>must</td></tr>
+<tr><td>R5</td><td>Refresh on file change</td><td>Debounce about 250 ms, re-read once, redraw every open block through C4.</td><td>must</td></tr>
+<tr><td>R6</td><td>Watch for the server&#x27;s atomic save</td><td>The server writes <code>workflows.json.tmp-&lt;id&gt;</code>, then renames it over the file. A rename onto the path, a create or a modify all count. The <code>.tmp-</code> files are ignored.</td><td>must</td></tr>
+<tr><td>R7</td><td>Read the answers file if present</td><td><code>reviews/_workflows.json</code> beside the diagram file, read-only, for the question counts. With no file, every question shows as open, as in the Atlas page.</td><td>should</td></tr>
+<tr><td>R8</td><td>No write path</td><td>No vault.modify, vault.process or adapter.write call on either file anywhere in the code. A test checks the source.</td><td>must</td></tr>
+</tbody>
+</table>
+<p>The diagram file is a plain file inside the vault. It is not a symbolic link and not in a hidden folder (checked 2026-12-01). The same folder is mounted into the Atlas container as its data folder, so both sides see the same file.</p>
+<h3>Error states</h3>
+<table>
+<thead><tr><th>Id</th><th>State</th><th>What the block shows</th><th>Level</th></tr></thead>
+<tbody>
+<tr><td>E1</td><td>Sheet not found</td><td>Which sheet, close names, and Insert workflow.</td><td>must</td></tr>
+<tr><td>E2</td><td>Path segment not found</td><td>The missing part and &quot;Open the parent&quot;.</td><td>must</td></tr>
+<tr><td>E3</td><td>File missing or unreadable</td><td>The path from settings and a Retry button.</td><td>must</td></tr>
+<tr><td>E4</td><td>Atlas server not running</td><td>The map still shows. &quot;Open in Atlas&quot; says the server is not running.</td><td>should</td></tr>
+</tbody>
+</table>
+<h3>Open in Atlas</h3>
+<p>The button opens <code>http://localhost:5174/index.html?p=workflows#&lt;sheet&gt;/&lt;path&gt;</code> in Obsidian&#x27;s Web viewer, in a new tab. That address works only inside the server-side Obsidian, exactly as today. A server check uses Obsidian&#x27;s <code>requestUrl</code> on <code>/api/health</code>.</p>
+<h3>Converting the notes</h3>
+<p>Today 20 files hold the iframe line: 16 workflow notes, the template, two notes that show it as an example, and one note in the trash. All 20 use one form, checked 2026-12-01: <code>src=&quot;http://localhost:5174/index.html?p=workflows#...&quot;</code> with <code>width=&quot;100%&quot; height=&quot;640&quot;</code>. Three of them carry a <code>sheet/node</code> path after the <code>#</code>.</p>
+<table>
+<thead><tr><th>Id</th><th>Command</th><th>Detail</th><th>Level</th></tr></thead>
+<tbody>
+<tr><td>V1</td><td>Convert iframes</td><td>Match only that exact line form. Skip lines inside code fences. Show a preview list first.</td><td>must</td></tr>
+<tr><td>V2</td><td>Convert back</td><td>Write the same standard line from the block&#x27;s sheet and path. Since every line uses one form, this gives back the original bytes.</td><td>must</td></tr>
+<tr><td>V3</td><td>The template is a separate step</td><td>Templates/Workflow Template.md changes only on its own command.</td><td>should</td></tr>
+</tbody>
+</table>
+<h2>Tests and proof</h2>
+<table>
+<thead><tr><th>Id</th><th>Test</th><th>Detail</th><th>Level</th></tr></thead>
+<tbody>
+<tr><td>T1</td><td>canvas.js readOnly</td><td>A Playwright test: drag, rename and add do nothing, and onChange never fires.</td><td>must</td></tr>
+<tr><td>T2</td><td>canvas.js destroy()</td><td>A Playwright test: after destroy(), Space and resize events reach no canvas code.</td><td>must</td></tr>
+<tr><td>T3</td><td>canvas.js reload keeps the view</td><td>A Playwright test: zoom into a box, select one, reload with changed data. The camera, focus and selection stay.</td><td>must</td></tr>
+<tr><td>T4</td><td>Atlas page unchanged</td><td>The existing unit and e2e suites pass.</td><td>must</td></tr>
+<tr><td>T5</td><td>Plugin logic</td><td>node --test on block parsing, path resolution, migration, the save-rename events, and the convert round trip on the real line form.</td><td>must</td></tr>
+<tr><td>T6</td><td>No write path, scoped CSS</td><td>A test reads the plugin source and its CSS.</td><td>must</td></tr>
+<tr><td>T7</td><td>Real Obsidian</td><td>The plugin in the real vault: a map, the outline, a live MCP edit, the wheel rule, and the server-down state. Each gets a screenshot.</td><td>must</td></tr>
+</tbody>
+</table>
+<p>How T7 runs, as the builder&#x27;s guide:</p>
+<ul>
+<li>The live MCP edit uses a throwaway sheet made over MCP and deleted after, as the sysop#448 checks did. Real sheets are not edited, and no demo content stays.</li>
+<li>Copying the built plugin into the vault&#x27;s <code>.obsidian/plugins</code> folder waits for the owner&#x27;s yes at that step.</li>
+<li>Nobody drives the Obsidian page while the owner is connected to it.</li>
+</ul>
+<h2>Risks to check first</h2>
+<table>
+<thead><tr><th>Weight</th><th>Risk</th><th>Status and plan</th></tr></thead>
+<tbody>
+<tr><td>high</td><td>Obsidian may not report an outside write to a .json file</td><td>INFERRED. Spike it first in the real vault: let the server save, and watch the events. Fallback: a light poll of the file&#x27;s modified time.</td></tr>
+<tr><td>medium</td><td>The server&#x27;s rename may show as delete plus create</td><td>INFERRED. R6 handles every event on the path, not only modify.</td></tr>
+<tr><td>medium</td><td>canvas.js CSS assumes it owns the page</td><td>CONFIRMED in styles.css. The plugin needs a scoped copy, with Atlas colours mapped to Obsidian&#x27;s theme colours.</td></tr>
+<tr><td>low</td><td>Web viewer may be off or may refuse localhost</td><td>INFERRED. Fall back to opening the address in the system browser.</td></tr>
+</tbody>
+</table>
+<h2>Found on the way</h2>
+<div class="blk blk-callout"><div class="blk-callout is-warn"><div class="blk-title">Bad news first: today&#x27;s Atlas page can lose a Claude edit</div><p>The page saves a whole sheet with no version check (server.mjs, the sheet PUT handler). It also saves its
+pending edits before each live reload (app.js, the livereload handler). So a browser edit made within about a
+second of a Claude edit can overwrite it. This plugin cannot fix or worsen it, because it never writes.
+Proposed follow-up: a version check on the sheet PUT, with a clash message in the page.</p></div></div>
+<div class="blk blk-callout"><div class="blk-callout is-note"><div class="blk-title">The sheets are generated</div><p>A script outside this repo builds every sheet and saves it over MCP. Any edit made by hand, in any editor,
+is lost the next time it runs. This is why editing in Obsidian is out of scope.</p></div></div>
+<h2>Left to the builder</h2>
+<table>
+<thead><tr><th>Id</th><th>Choice</th><th>Guide</th></tr></thead>
+<tbody>
+<tr><td>B1</td><td>The exact Obsidian theme variables for each Atlas colour</td><td>Status colours keep their meaning and stay as they are.</td></tr>
+<tr><td>B2</td><td>Map height</td><td>Fit the sheet, capped at about 70% of the window. No inner scroll bar.</td></tr>
+<tr><td>B3</td><td>Where the detail strip sits on a narrow pane</td><td>Any layout that keeps the map readable.</td></tr>
+<tr><td>B4</td><td>The plugin id and folder name</td><td>Suggested: workflow-atlas-reader.</td></tr>
+</tbody>
+</table>
+<h2>Calls made while writing, not by the owner</h2>
+<table>
+<thead><tr><th>Call</th><th>Why</th></tr></thead>
+<tbody>
+<tr><td>Boxes are drawn by canvas.js as in the Atlas page, not as in the mockups</td><td>One drawing code for both. Different cards would need more canvas.js change.</td></tr>
+<tr><td>The reload that keeps the view (C4) is in scope</td><td>G3 needs it, and the vault rules allow canvas.js changes.</td></tr>
+<tr><td>The plugin reads the answers file when present (R7)</td><td>Without it, every question would show as open.</td></tr>
+<tr><td>T7 uses a throwaway sheet, and the plugin copy waits for a yes</td><td>The owner asked for no demo content, and the plugins folder is the owner&#x27;s live vault.</td></tr>
+<tr><td>The canvas.js options are written so they could go upstream</td><td>The fork tracks an upstream repo. No upstream pull request now.</td></tr>
+</tbody>
+</table>
+<h2>Proposed follow-ups, not in this work</h2>
+<table>
+<thead><tr><th>Id</th><th>Follow-up</th><th>Why</th><th>Level</th></tr></thead>
+<tbody>
+<tr><td>F1</td><td>A version check on the Atlas page&#x27;s sheet save</td><td>Closes the save race above.</td><td>should</td></tr>
+<tr><td>F2</td><td>A deploy runbook in the owner&#x27;s ops repo</td><td>How the built plugin gets into the vault&#x27;s plugins folder.</td><td>should</td></tr>
+<tr><td>F3</td><td>Editing in Obsidian</td><td>Only if the generator stops owning the sheets.</td><td>may</td></tr>
+</tbody>
+</table>
+<div class="blk blk-provenance"><dl><dt>mockups</dt><dd>docs/planning/assets/mockup-*.png, drawn from the real sheet DS-01</dd><dt>thought partner</dt><dd>GPT-6.2 Astra, read-only, 2026-12-01</dd><dt>builder check</dt><dd>a fresh Claude subagent, read-only, 2026-12-01</dd><dt>checked</dt><dd>canvas.js, app.js, server.mjs at 4b57f35, the vault&#x27;s 20 iframe lines, the stack compose file</dd><dt>date</dt><dd>2026-12-01</dd></dl></div>
+
+</main>
+<footer>Last updated: 2026-12-01 03:03 CST · generated by design-doc-publish — self-contained, no external resources.</footer>
+</div>
+<script>
+(function(){
+var boxes=document.querySelectorAll('.doc-code');
+if(!boxes.length)return;
+function fallback(text){
+var ta=document.createElement('textarea');
+ta.value=text;ta.setAttribute('readonly','');
+ta.style.position='fixed';ta.style.top='-1000px';ta.style.opacity='0';
+document.body.appendChild(ta);ta.select();
+var ok=false;
+try{ok=document.execCommand('copy');}catch(e){ok=false;}
+document.body.removeChild(ta);
+return ok;
+}
+function flash(btn,label,state){
+btn.textContent=label;
+btn.setAttribute('data-state',state);
+window.clearTimeout(btn.getAttribute('data-timer'));
+btn.setAttribute('data-timer',window.setTimeout(function(){
+btn.textContent='Copy';btn.removeAttribute('data-state');},2000));
+}
+Array.prototype.forEach.call(boxes,function(box){
+var btn=box.querySelector('.doc-code-copy');
+var code=box.querySelector('code');
+if(!btn||!code)return;
+btn.hidden=false;
+btn.addEventListener('click',function(){
+var text=code.textContent;
+function done(ok){flash(btn,ok?'Copied':'Press Ctrl+C',ok?'ok':'fail');}
+if(navigator.clipboard&&window.isSecureContext){
+navigator.clipboard.writeText(text).then(function(){done(true);},
+function(){done(fallback(text));});
+}else{done(fallback(text));}
+});
+});
+})();
+</script><script>
+(function(){
+var links=document.querySelectorAll('a.doc-img:not(.doc-img-link)');
+if(!links.length)return;
+var dlg=document.createElement('dialog');
+if(typeof dlg.showModal!=='function')return;
+dlg.className='doc-zoom';
+dlg.setAttribute('aria-label','Full-size image');
+var bar=document.createElement('div');bar.className='doc-zoom-bar';
+var cap=document.createElement('p');cap.className='doc-zoom-cap';
+var btn=document.createElement('button');
+btn.type='button';btn.className='doc-zoom-close';
+btn.setAttribute('aria-label','Close');btn.textContent='\u00d7';
+var big=document.createElement('img');big.alt='';
+bar.appendChild(cap);bar.appendChild(btn);dlg.appendChild(bar);dlg.appendChild(big);
+document.body.appendChild(dlg);
+var opener=null;
+dlg.addEventListener('click',function(){if(dlg.open)dlg.close();});
+dlg.addEventListener('close',function(){
+big.removeAttribute('src');
+if(opener){opener.focus();opener=null;}
+});
+Array.prototype.forEach.call(links,function(a){
+a.addEventListener('click',function(e){
+if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;
+e.preventDefault();
+var thumb=a.querySelector('img');
+var alt=thumb?(thumb.getAttribute('alt')||''):'';
+cap.textContent=alt;
+big.alt=alt;
+big.src=a.getAttribute('href');
+opener=a;
+dlg.showModal();
+btn.focus();
+});
+});
+})();
+</script>
+</body>
+</html>
