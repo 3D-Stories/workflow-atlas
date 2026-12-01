@@ -2,6 +2,9 @@
 // lives in the server's home dir, so the app reaches it through /api/p/<project>/…
 // (there is no static content/ anymore — the server is required).
 
+// Inside a frame (for example an Obsidian note), styles.css switches to its embedded look.
+if (window.self !== window.top) document.documentElement.classList.add('embedded');
+
 export async function resolveProjects() {
   let info = { projects: [], current: null };
   try { const r = await fetch('/api/projects', { cache: 'no-store' }); if (r.ok) info = await r.json(); } catch { /* server down */ }

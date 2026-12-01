@@ -857,3 +857,26 @@ body {
 /* inspector: the boardRef mount info line */
 .ed-hint { font-size: 11.5px; color: var(--muted); margin: 6px 0 0; line-height: 1.4; }
 .ed-hint a { color: var(--shared); }
+
+/* ---------------- Embedded look (inside a frame, for example an Obsidian note) ----------------
+   shared/project.js adds html.embedded. The greys are Flexoki's, to match Obsidian with the
+   Minimal theme and its Flexoki dark scheme. Status colours stay: they carry meaning. */
+html.embedded {
+  color-scheme: dark;        /* dark scrollbars */
+  --bg:      #100f0f;
+  --panel:   #1c1b1a;
+  --panel-2: #282726;
+  --hair:    #343331;
+  --edge:    #403e3c;
+  --ink:     #cecdc3;
+  --muted:   #878580;
+  --faint:   #575653;
+  --rail: 220px;
+}
+html.embedded .tb-logo,
+html.embedded .tb-sub { display: none; }
+html.embedded .tb-mark { margin-bottom: 14px; }
+html.embedded .titleblock { padding: 16px 14px; }
+/* Status marks drawn from the greys keep their standalone colours: they carry meaning. */
+html.embedded .dot.idle { background: #5c6573; }   /* untested */
+html.embedded .node-dot { background: #38424f; }   /* no status; data-status rules still win */
