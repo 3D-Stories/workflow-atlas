@@ -174,4 +174,34 @@ test.describe('Obsidian reader', () => {
     await page.waitForFunction(() => window.__opened);
     expect(await page.evaluate(() => window.__opened)).toEqual({ type: 'webviewer', state: { url: 'http://localhost:5174/index.html?p=workflows#ds-bug-fix/find', navigate: true } });
   });
+
+  // Acceptance review: Insert must start the block on its own line, and must not write into a
+  // note in the diagram's folder (or into the diagram itself, when its path ends in .md).
+  const insertInto = (page, notePath, line, ch) => page.evaluate(async ({ notePath, line, ch }) => {
+    window.__notices = [];
+    let text = line, calls = 0;
+    const editor = {
+      getCursor: () => ({ line: 0, ch }), getLine: () => text,
+      replaceSelection: (s) => { calls++; text = text.slice(0, ch) + s + text.slice(ch); },
+    };
+    await window.__harness.app.__commands.get('insert-workflow').editorCallback(editor, { file: { path: notePath } });
+    const item = document.querySelector('.modal .suggestion-item');
+    if (item) item.click();
+    return { text, calls, picker: !!item, notices: window.__notices };
+  }, { notePath, line, ch });
+
+  test('Insert starts the block on its own line', async ({ page }) => {
+    await open(page);
+    const r = await insertInto(page, 'Notes/Test.md', 'Before after', 6);
+    expect(r.text).toMatch(/^Before\n```atlas\nsheet: [^\n]+\n```\n after$/);
+  });
+
+  test('Insert writes nothing into a note in the diagram folder', async ({ page }) => {
+    await open(page);
+    const dir = await page.evaluate(() => window.__harness.DIAGRAM.replace(/\/[^/]+$/, ''));
+    const r = await insertInto(page, `${dir}/Readme.md`, 'x', 1);
+    expect(r).toMatchObject({ text: 'x', calls: 0, picker: false });
+    expect(r.notices.join(' ')).toContain('open a note first');
+  });
+
 });

@@ -20,11 +20,18 @@ export default class AtlasReaderPlugin extends Plugin {
     this.addCommand({
       id: 'insert-workflow',
       name: 'Insert workflow',
-      editorCallback: async (editor) => {
+      editorCallback: async (editor, ctx) => {
+        // The same guard as conversion: never a note in the diagram's folder, never the diagram.
+        if (!isNoteFile(ctx && ctx.file, this.settings)) { new Notice('Workflow Atlas: open a note first.'); return; }
         const store = this.getStore();
         await store.start();
         if (!store.state.sheets.length) { new Notice(`Workflow Atlas: no sheets. ${store.state.error || ''}`); return; }
-        new InsertModal(this.app, store.state.sheets, (it) => editor.replaceSelection('```atlas\n' + formatBlock(it) + '\n```\n')).open();
+        new InsertModal(this.app, store.state.sheets, (it) => {
+          // A fence opens only at the start of a line: text before the cursor pushes it down one.
+          const from = editor.getCursor('from');
+          const lead = editor.getLine(from.line).slice(0, from.ch) ? '\n' : '';
+          editor.replaceSelection(lead + '```atlas\n' + formatBlock(it) + '\n```\n');
+        }).open();
       },
     });
     const activeNote = () => {
