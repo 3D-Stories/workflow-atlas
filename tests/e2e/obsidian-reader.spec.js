@@ -65,6 +65,7 @@ test.describe('Obsidian reader', () => {
   test('the wheel beside the map scrolls the note and the camera stays', async ({ page }) => {
     await open(page);
     const a = await block(page, 'block-a');
+    await page.locator('#beside').scrollIntoViewIfNeeded();   // the block above fills the pane
     const box = await page.locator('#beside').boundingBox();
     const top0 = await noteTop(page), cam0 = await cam(page, a);
     await page.mouse.move(box.x + 20, box.y + box.height / 2);
@@ -204,4 +205,65 @@ test.describe('Obsidian reader', () => {
     expect(r.notices.join(' ')).toContain('open a note first');
   });
 
+});
+
+// The owner's ask (2026-12-01): the map fills the whole note pane, not the readable text column.
+const GUTTER = 12;
+const frameBox = (page) => page.evaluate(() => {
+  const f = document.getElementById('note'), r = f.getBoundingClientRect();
+  return { left: r.left + f.clientLeft, top: r.top + f.clientTop, width: f.clientWidth, height: f.clientHeight };
+});
+const rootBox = (page, id) => page.locator(`#${id} .atlas-reader`).boundingBox();
+const near = (a, b) => expect(Math.abs(a - b)).toBeLessThan(2);
+
+test.describe('Obsidian reader fills the pane', () => {
+  test('a block spans the pane width, not the text column', async ({ page }) => {
+    await open(page);
+    const f = await frameBox(page), r = await rootBox(page, 'block-a');
+    near(r.x, f.left + GUTTER);
+    near(r.width, f.width - 2 * GUTTER);
+    const map = await page.locator('#block-a .canvas').boundingBox();
+    near(map.width, r.width - 2);   // the map takes the block's whole width, inside its border
+  });
+
+  test('a block near the top reaches the bottom of the pane', async ({ page }) => {
+    await open(page);
+    const f = await frameBox(page), r = await rootBox(page, 'block-a');
+    near(r.y + r.height, f.top + f.height - GUTTER);
+  });
+
+  test('a block lower in the note is as tall as the pane', async ({ page }) => {
+    await open(page);
+    const f = await frameBox(page), r = await rootBox(page, 'block-b');
+    near(r.height, f.height - 2 * GUTTER);
+  });
+
+  test('a block follows the pane when it resizes, and refits an unmoved map', async ({ page }) => {
+    await open(page);
+    const a = await block(page, 'block-a');
+    const cam0 = await cam(page, a);
+    await page.evaluate(() => { document.getElementById('note').style.width = '800px'; });
+    await page.waitForFunction(() => document.querySelector('#block-a .atlas-reader').getBoundingClientRect().width < 1000);
+    const f = await frameBox(page), r = await rootBox(page, 'block-a');
+    near(r.width, f.width - 2 * GUTTER);
+    expect(await cam(page, a)).not.toEqual(cam0);
+  });
+
+  test('the outline stays inside the block', async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => { document.getElementById('note').style.height = '360px'; });
+    await page.waitForFunction(() => document.querySelector('#block-b .atlas-reader').getBoundingClientRect().height < 360);
+    await page.evaluate(() => {   // 30 more boxes: an outline list taller than the map
+      const d = JSON.parse(window.__harness.files[window.__harness.DIAGRAM]);
+      for (let i = 0; i < 30; i++) d.sheets[1].board.nodes.push({ id: `extra-${i}`, title: `Extra ${i}`, x: 2000, y: i * 120, status: 'todo' });
+      window.__harness.setFile(JSON.stringify(d));
+    });
+    await page.waitForFunction(() => window.__harness.plugin.getStore().state.sheets[1].board.nodes.length > 30);
+    const before = await rootBox(page, 'block-b');
+    await page.locator('#block-b .ar-btn', { hasText: 'Outline' }).click();
+    await expect(page.locator('#block-b .ar-outline .ar-row', { hasText: 'Extra 29' })).toHaveCount(1);
+    const after = await rootBox(page, 'block-b'), out = await page.locator('#block-b .ar-outline').boundingBox();
+    near(after.height, before.height);
+    expect(out.y + out.height).toBeLessThanOrEqual(after.y + after.height + 1);
+  });
 });

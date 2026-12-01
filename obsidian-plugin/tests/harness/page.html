@@ -8,7 +8,10 @@
     --background-modifier-border: #343331; --background-modifier-border-hover: #403e3c; --text-normal: #cecdc3;
     --text-muted: #878580; --text-faint: #575653; --font-interface: system-ui, sans-serif; --font-monospace: ui-monospace, monospace;
     background: #100f0f; color: #cecdc3; font-family: system-ui, sans-serif; }
+  /* The note pane as Obsidian's reading view builds it: a scrolling frame, and a sizer that
+     keeps the text to the readable line width. */
   .note { height: 900px; overflow-y: auto; padding: 0 40px; }
+  .markdown-preview-sizer { max-width: 700px; margin: 0 auto; }
   .note p { line-height: 1.6; }
 </style>
 <script>
@@ -21,7 +24,8 @@
   }
 </script>
 </head><body>
-<div class="note" id="note">
+<div class="note markdown-preview-view is-readable-line-width" id="note">
+<div class="markdown-preview-sizer">
   <p id="top">A note with three atlas blocks. The text around them is long enough to scroll.</p>
   <p>Filler one. Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.</p>
   <div id="block-a" data-atlas="sheet: ds-bug-fix"></div>
@@ -32,6 +36,7 @@
   <div id="block-c" data-atlas="sheet: ds-bug-fx"></div>
   <div id="block-d" data-atlas="sheet: ds-bug-fix\npath: find/nope"></div>
   <p style="height: 1200px">The end of the note.</p>
+</div>
 </div>
 <script type="module" src="/__reader.js"></script>
 </body></html>

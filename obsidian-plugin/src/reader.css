@@ -22,6 +22,8 @@
   --mono: var(--font-monospace);
 
   position: relative;
+  box-sizing: border-box;
+  display: flex; flex-direction: column;
   margin: 0.5em 0;
   border: 1px solid var(--hair);
   border-radius: 8px;
@@ -51,8 +53,11 @@
 .ar-btn[aria-pressed="true"] { color: var(--ink); border-color: var(--steel); }
 .ar-note { font-size: 12px; color: var(--muted); }
 
-/* The map. Its height is set by the view: the sheet's height, at most 70% of the window. */
-.ar-body { display: flex; min-height: 0; }
+/* The map. In a note pane the view sets the block's own width and height to fill the pane,
+   and the body takes what the bar, warning and detail strip leave. Outside a pane the view
+   sets the map's height instead. */
+.ar-bar, .ar-warn, .ar-detail { flex: none; }
+.ar-body { display: flex; flex: 1 1 auto; min-height: 0; }
 .ar-map { position: relative; flex: 1; min-width: 0; display: flex; }
 .ar-map .canvas { flex: 1; height: 100%; }
 .ar-map .canvas:focus { outline: none; }
