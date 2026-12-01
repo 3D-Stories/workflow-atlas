@@ -160,3 +160,66 @@ test('refresh reads again at once', async () => {
   assert.equal(r.store.state.error, null);
   assert.equal(r.store.state.sheets[0].title, 'Back');
 });
+
+// Review I9: valid JSON with a broken board must not replace the last good sheets.
+test('a file with a broken board keeps the last good sheets and says why', async () => {
+  const r = rig();
+  await r.store.start();
+  for (const bad of [
+    { sheets: [{ schema: 2, id: 's1', board: { nodes: {} } }] },
+    { sheets: [{ schema: 2, id: 's1', board: { nodes: [], edges: {} } }] },
+    { sheets: [{ schema: 2, id: 's1', board: { nodes: [{ id: 'n', board: { nodes: 'x', edges: [] } }], edges: [] } }] },
+    { sheets: [{ schema: 2, id: 's1', board: { nodes: [null], edges: [] } }] },
+    { sheets: [{ schema: 2, board: { nodes: [], edges: [] } }] },
+    { sheets: [null] },
+  ]) {
+    r.adapter.files[PATH] = JSON.stringify(bad);
+    await r.store.refresh();
+    assert.equal(r.store.state.sheets[0].title, 'One', JSON.stringify(bad));
+    assert.ok(r.store.state.error && r.store.state.error.includes(PATH), JSON.stringify(bad));
+  }
+});
+
+// Review I10: a read that fails once is tried again at the next poll, even if the file did not change.
+test('a failed read is retried at the next poll', async () => {
+  const r = rig();
+  await r.store.start();
+  r.store.subscribe(() => {});
+  r.mtimes[PATH] = 2; r.adapter.files[PATH] = good('Two');
+  const read = r.adapter.read; let fail = true;
+  r.adapter.read = async (p) => { if (p === PATH && fail) { fail = false; throw new Error('EBUSY'); } return read(p); };
+  await r.advance(3000);
+  assert.match(r.store.state.error, /EBUSY/);
+  await r.advance(3000);
+  assert.equal(r.store.state.error, null);
+  assert.equal(r.store.state.sheets[0].title, 'Two');
+});
+
+// Review I11: an empty but good file is a finished read, not "not read yet".
+test('the state says whether the file has been read', async () => {
+  const r = rig({ [PATH]: JSON.stringify({ sheets: [] }) });
+  assert.equal(r.store.state.loaded, false);
+  await r.store.start();
+  assert.equal(r.store.state.loaded, true);
+  assert.deepEqual(r.store.state.sheets, []);
+  assert.equal(r.store.state.error, null);
+});
+
+// The retry above must not redraw every open map each poll while the file stays broken.
+test('a file that stays broken is reported once, not at every poll', async () => {
+  for (const broken of [(r) => { r.adapter.files[PATH] = '{oops'; }, (r) => { delete r.adapter.files[PATH]; }]) {
+    const r = rig();
+    await r.store.start();
+    let calls = 0;
+    r.store.subscribe(() => { calls++; });
+    r.mtimes[PATH] = 2; broken(r);
+    await r.advance(3000);
+    assert.equal(calls, 1);
+    await r.advance(9000);
+    assert.equal(calls, 1, 'the same failure is not sent again');
+    r.adapter.files[PATH] = good('Fixed'); r.mtimes[PATH] = 3;
+    await r.advance(3000);
+    assert.equal(calls, 2);
+    assert.equal(r.store.state.sheets[0].title, 'Fixed');
+  }
+});

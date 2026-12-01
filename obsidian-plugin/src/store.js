@@ -6,12 +6,15 @@ import { parseWorkflows } from './sheets.js';
 
 const dirOf = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
 
+const sameFailure = (a, b) => !!(a.loaded && a.error && a.error === b.error && a.answers === b.answers &&
+  (a.sheets === b.sheets || (!a.sheets.length && !b.sheets.length)));
+
 export class DiagramStore {
   constructor({ adapter, vaultEvents, diagramPath, debounceMs = 250, pollMs = 3000, setTimer = (f, ms) => setTimeout(f, ms), clearTimer = (id) => clearTimeout(id) }) {
     Object.assign(this, { adapter, vaultEvents, diagramPath, debounceMs, pollMs, setTimer, clearTimer });
     const dir = dirOf(diagramPath);
     this.answersPath = `${dir ? dir + '/' : ''}reviews/_workflows.json`;
-    this._state = { sheets: [], answers: null, error: null, path: diagramPath };
+    this._state = { sheets: [], answers: null, error: null, path: diagramPath, loaded: false };
     this._subs = new Set();
     this._refs = [];
     this._debounce = null;
@@ -88,7 +91,10 @@ export class DiagramStore {
       do {
         this._again = false;
         this._sig = await this._signature();
-        this._state = await this._load();
+        const prev = this._state, next = { ...(await this._load()), loaded: true };
+        if (next.error) this._sig = null;   // a failed read is tried again at the next poll
+        if (sameFailure(prev, next)) continue;   // ...but the same failure again changes nothing on screen
+        this._state = next;
         for (const fn of [...this._subs]) { try { fn(this._state); } catch (e) { console.error('workflow-atlas-reader:', e); } }
       } while (this._again && this._running);
     })().finally(() => { this._reading = null; });

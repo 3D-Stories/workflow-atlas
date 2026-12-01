@@ -115,6 +115,34 @@ test.describe('Obsidian reader', () => {
     expect(prevented).toBe(false);
   });
 
+  // Review I11: a good file with no sheets is a finished read, so the block says the sheet is gone.
+  test('deleting the last sheet shows E1 instead of the old map', async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => window.__harness.setFile('{"sheets": []}'));
+    await expect(page.locator('#block-a .ar-error')).toContainText('Sheet not found: ds-bug-fix');
+    await expect(page.locator('#block-a .node')).toHaveCount(0);
+  });
+
+  // Review I12: a slow read of the old diagram path must not overwrite the new path's map.
+  test('after a path change, a late read of the old file does not redraw the block', async ({ page }) => {
+    await open(page);
+    await page.evaluate(async () => {
+      const { app, plugin, files, DIAGRAM } = window.__harness;
+      const titled = (title) => { const d = JSON.parse(files[DIAGRAM]); d.sheets.find((s) => s.id === 'ds-bug-fix').title = title; return JSON.stringify(d); };
+      app.vault.__set('old/workflows.json', titled('Old title'), 'create');
+      app.vault.__set('new/workflows.json', titled('New title'), 'create');
+      const read = app.vault.adapter.read;
+      let release; window.__releaseOld = new Promise((r) => { release = r; }); window.__release = release;
+      app.vault.adapter.read = async (p) => { if (p === 'old/workflows.json') await window.__releaseOld; return read(p); };
+      plugin.settings.diagramPath = 'old/workflows.json'; plugin.resetStore();
+      plugin.settings.diagramPath = 'new/workflows.json'; plugin.resetStore();
+    });
+    await expect(page.locator('#block-a .ar-title')).toHaveText('New title');
+    await page.evaluate(() => window.__release());
+    await page.waitForTimeout(300);
+    await expect(page.locator('#block-a .ar-title')).toHaveText('New title');
+  });
+
   test('a mistyped sheet shows E1 with a close name', async ({ page }) => {
     await open(page);
     await expect(page.locator('#block-c .ar-error')).toContainText('ds-bug-fx');

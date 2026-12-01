@@ -57,8 +57,9 @@ export class AtlasBlock extends MarkdownRenderChild {
   bind() {
     if (this.unsub) this.unsub();
     const store = this.plugin.getStore();
-    this.unsub = store.subscribe((s) => this.render(s));
-    store.start().then(() => { if (this.unsub) this.render(store.state); });
+    const unsub = store.subscribe((s) => this.render(s));
+    this.unsub = unsub;
+    store.start().then(() => { if (this.unsub === unsub) this.render(store.state); });   // only if still bound to this store
   }
 
   get sheets() { return (this.state && this.state.sheets) || []; }
@@ -66,8 +67,8 @@ export class AtlasBlock extends MarkdownRenderChild {
   render(state) {
     if (!state || state === this.state) return;
     this.state = state;
+    if (!state.loaded) return;   // not read yet
     if (!state.sheets.length && state.error) return this.showE3(state);
-    if (!state.sheets.length) return;   // not read yet
     const sheet = findSheet(state.sheets, this.spec.sheet);
     if (!sheet) return this.showE1();
     const want = this.override || this.spec.path;
