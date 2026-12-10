@@ -294,6 +294,7 @@ workflow-atlas/
   shared/project.js      active-project resolution + switcher (browser)
   scripts/
     atlas-review-hook.mjs  optional Claude Code UserPromptSubmit hook
+  obsidian-plugin/       read-only Obsidian reader: draws a sheet inside a note (see its README)
   content/               bundled demo seed (copied into a project on WORKFLOW_ATLAS_SEED=1)
   server/server.mjs      zero-dep Node server: static + REST + MCP (stdio + /mcp)
   package.json           npm start, metadata (zero dependencies)
