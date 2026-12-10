@@ -36,17 +36,19 @@
 /* Obsidian leaves scroll-past-end space under every note: half a pane in Reading view (an inline
    padding-bottom on the sizer), about a pane in Live Preview (on .cm-content). A block that fills
    the pane turns that space into a big scrollbar, so notes holding an atlas block drop it. */
-.markdown-preview-view:has(&) > .markdown-preview-sizer { padding-bottom: 0 !important; }
-.cm-scroller:has(&) .cm-content { padding-bottom: 0 !important; }
+.markdown-preview-view.atlas-reader-pane:has(&) > .markdown-preview-sizer { padding-bottom: 0 !important; }
+.cm-scroller.atlas-reader-pane:has(&) > .cm-sizer > .cm-contentContainer > .cm-content { padding-bottom: 0 !important; }
 
 /* The owner's ask (2026-12-01): a note holding a map does not show its own big title. The map's
    title lives in the Atlas sheet. */
-.markdown-preview-view:has(&) .inline-title, .cm-scroller:has(&) .inline-title { display: none; }
+.markdown-preview-view.atlas-reader-pane:has(&) > .markdown-preview-sizer > .mod-header > .inline-title,
+.cm-scroller.atlas-reader-pane:has(&) > .cm-sizer > .inline-title { display: none; }
 
 /* The three buttons, floating in the map's top right corner. */
 .ar-tools {
   position: absolute; top: 8px; right: 8px; z-index: 5;
-  display: flex; align-items: center; gap: 6px; pointer-events: none;
+  max-width: calc(100% - 16px);
+  display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; pointer-events: none;
 }
 .ar-tools > * { pointer-events: auto; }
 .ar-btn {
@@ -71,7 +73,7 @@
 
 /* The outline: the sheet as a nested list, beside the map. */
 .ar-outline {
-  width: 260px; flex: none; overflow: auto; padding: 8px 6px;
+  width: 260px; max-width: max(45%, calc(100% - 230px)); flex: none; overflow: auto; padding: 8px 6px;
   border-left: 1px solid var(--hair); background: var(--panel); font-size: 13px;
 }
 .ar-outline ul { list-style: none; margin: 0; padding-left: 14px; }

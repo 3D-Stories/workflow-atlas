@@ -15,6 +15,9 @@ import { h, button } from './dom.js';
 const STATUS = { done: 'Done', partial: 'In progress', todo: 'To do' };
 const MIN_H = 240;
 const GUTTER = 12;   // the gap between a block and the edges of its note pane
+const NOTE_FRAME = '.markdown-preview-view, .cm-scroller';
+const WIDTH_PROPERTIES = ['max-width', 'width', 'margin-left'];
+const frameBlocks = new WeakMap();
 
 export class AtlasBlock extends MarkdownRenderChild {
   constructor(containerEl, source, plugin, ctx) {
@@ -28,14 +31,16 @@ export class AtlasBlock extends MarkdownRenderChild {
     this.mapKey = null;
     this.waiting = null;      // a ResizeObserver waiting for the block to get a width
     this.frame = null;        // the note pane the block fills
-    this.frameObs = null;     // a ResizeObserver on that pane
-    this.frameSize = '';
-    this.userMoved = false;   // the reader panned, zoomed or picked a box since the last fit
+    this.frameObs = null;
+    this.layoutRequest = 0;
+    this.widened = null;
+    this.fittedCamera = null;
   }
 
   onload() {
     this.root = h('div', 'atlas-reader');
     this.containerEl.replaceChildren(this.root);
+    this.setFrame(this.containerEl.closest(NOTE_FRAME));
     this.spec = parseBlock(this.source);
     if (this.spec.error) { this.showError('This atlas block cannot be read', this.spec.error, []); return; }
     this.plugin.blocks.add(this);
@@ -43,8 +48,8 @@ export class AtlasBlock extends MarkdownRenderChild {
   }
 
   onunload() {
-    this.clearSize();   // the Live Preview widget belongs to Obsidian: leave it as it was
     this.destroyMap();
+    this.setFrame(null);
     if (this.unsub) { this.unsub(); this.unsub = null; }
     this.plugin.blocks.delete(this);
     this.root.remove();
@@ -79,7 +84,9 @@ export class AtlasBlock extends MarkdownRenderChild {
   showMap(sheet, path, warning) {
     const key = `${sheet.id}|${path.join('/')}`;
     if (this.canvas && this.mapKey === key) {
+      const atFit = this.isAtFit();
       this.canvas.reload(sheet);
+      if (atFit) this.fittedCamera = this.canvas._cam();
       this.fillInfo(sheet, warning);
       if (this.outlineOpen) this.fillOutline(sheet);
       return;
@@ -94,7 +101,7 @@ export class AtlasBlock extends MarkdownRenderChild {
     this.outlineBtn.setAttribute('aria-pressed', String(this.outlineOpen));
     const tools = h('div', 'ar-tools');
     tools.append(this.noteEl,
-      button('Fit', () => { if (this.canvas) { this.canvas.fit(); this.userMoved = false; } }), this.outlineBtn,
+      button('Fit', () => this.fitMap()), this.outlineBtn,
       button('Open in Atlas', () => this.openInAtlas()));
     this.warnEl = h('div', 'ar-warn');
     const body = h('div', 'ar-body');
@@ -110,10 +117,9 @@ export class AtlasBlock extends MarkdownRenderChild {
     this.fillInfo(sheet, warning);
     if (this.outlineOpen) this.fillOutline(sheet);
     this.whenSized(() => {
-      this.watchFrame();
+      this.setFrame(this.containerEl.closest(NOTE_FRAME));
       this.sizeToFrame(sheet);
-      this.userMoved = false;
-      for (const type of ['pointerdown', 'wheel']) this.viewport.addEventListener(type, () => { this.userMoved = true; }, { capture: true, passive: true });
+      this.watchFrame();
       this.canvas = createCanvas(this.viewport, {
         readOnly: true,
         resolveSheet: (id) => findSheet(this.sheets, id),
@@ -121,7 +127,20 @@ export class AtlasBlock extends MarkdownRenderChild {
         onSelect: (sel) => this.showDetail(sel),
       });
       this.canvas.load(findSheet(this.sheets, sheet.id) || sheet, { focus: path });
+      this.fittedCamera = this.canvas._cam();
     });
+  }
+
+  fitMap() {
+    if (!this.canvas) return;
+    this.canvas.fit();
+    this.fittedCamera = this.canvas._cam();
+  }
+
+  isAtFit() {
+    const { x, y, zoom } = this.canvas._cam();
+    const fitted = this.fittedCamera;
+    return x === fitted.x && y === fitted.y && zoom === fitted.zoom;
   }
 
   // canvas.js fits to the viewport size at load, so wait until the block is laid out.
@@ -146,11 +165,13 @@ export class AtlasBlock extends MarkdownRenderChild {
     if (!f) { this.mapEl.style.height = `${this.mapHeight(sheet)}px`; return; }
     // Themes cap and centre block children with !important rules (Minimal: `.cm-content > div`
     // gets max-width 88% and an !important margin), so these inline sizes are !important too.
+    this.restoreWidth();
     const wide = this.wideEl(), w = wide.style;
-    this.clearSize();
+    this.widened = { element: wide, properties: WIDTH_PROPERTIES.map((property) =>
+      [property, w.getPropertyValue(property), w.getPropertyPriority(property)]) };
     const fr = f.getBoundingClientRect(), natural = wide.getBoundingClientRect();
-    const left = fr.left + f.clientLeft, top = fr.top + f.clientTop, vh = f.clientHeight;
-    const y = this.root.getBoundingClientRect().top - top + f.scrollTop;
+    const left = fr.left + f.clientLeft, vh = f.clientHeight;
+    const y = this.topInFrame(fr);
     const ml = parseFloat(getComputedStyle(wide).marginLeft) || 0;
     w.setProperty('max-width', 'none', 'important');
     w.setProperty('width', `${f.clientWidth - 2 * GUTTER}px`, 'important');
@@ -158,10 +179,28 @@ export class AtlasBlock extends MarkdownRenderChild {
     const nearTop = y < vh / 2;
     let height = Math.round(Math.max(MIN_H, vh - GUTTER - (nearTop ? y : GUTTER)));
     s.height = `${height}px`;
-    // A block near the top also takes in a little space after it (a last empty line, the pane's
-    // bottom margin), so a note that is just the block fits the pane and does not scroll.
+    // A last map can absorb empty editor lines and the pane's bottom margin.
     const over = f.scrollHeight - f.clientHeight;
-    if (nearTop && over > 0 && over <= vh / 4) { height = Math.max(MIN_H, height - over); s.height = `${height}px`; }
+    if (nearTop && over > 0 && over <= vh / 4 && !this.hasFollowingContent()) {
+      height = Math.max(MIN_H, height - over);
+      s.height = `${height}px`;
+    }
+  }
+
+  topInFrame(rect = this.frame.getBoundingClientRect()) {
+    return this.root.getBoundingClientRect().top - rect.top - this.frame.clientTop + this.frame.scrollTop;
+  }
+
+  hasFollowingContent() {
+    for (let element = this.containerEl; element && element !== this.frame; element = element.parentElement) {
+      for (let next = element.nextSibling; next; next = next.nextSibling) {
+        if (next.nodeType === Node.TEXT_NODE && next.textContent.trim()) return true;
+        if (next.nodeType !== Node.ELEMENT_NODE || !next.getBoundingClientRect().height) continue;
+        if (next.matches('.cm-line') && !next.textContent.trim() && [...next.children].every((child) => child.tagName === 'BR')) continue;
+        if (!['absolute', 'fixed'].includes(getComputedStyle(next).position)) return true;
+      }
+    }
+    return false;
   }
 
   // The element that is widened: the Live Preview widget, else the block.
@@ -170,27 +209,56 @@ export class AtlasBlock extends MarkdownRenderChild {
     return widget && this.frame && this.frame.contains(widget) ? widget : this.root;
   }
 
-  clearSize() {
-    for (const el of new Set([this.wideEl(), this.root])) for (const p of ['max-width', 'width', 'margin-left']) el.style.removeProperty(p);
-    this.root.style.height = '';
+  restoreWidth() {
+    if (!this.widened) return;
+    const { element, properties } = this.widened;
+    for (const [property, value, priority] of properties) element.style.setProperty(property, value, priority);
+    this.widened = null;
   }
 
-  // Reading view scrolls .markdown-preview-view, Live Preview scrolls .cm-scroller. When the
-  // pane changes size the block follows, and a map nobody has moved fits again.
+  // Embedded notes can have a pane of their own. Only mark the nearest pane.
+  setFrame(frame) {
+    if (this.frame === frame) return;
+    if (this.frame) {
+      const count = frameBlocks.get(this.frame) - 1;
+      if (count) frameBlocks.set(this.frame, count);
+      else {
+        frameBlocks.delete(this.frame);
+        this.frame.classList.remove('atlas-reader-pane');
+      }
+    }
+    this.frame = frame;
+    if (frame) {
+      frameBlocks.set(frame, (frameBlocks.get(frame) || 0) + 1);
+      frame.classList.add('atlas-reader-pane');
+    }
+  }
+
+  frameLayout() {
+    const { clientWidth, clientHeight, scrollHeight } = this.frame;
+    return `${clientWidth}x${clientHeight}:${this.topInFrame()}:${scrollHeight}`;
+  }
+
   watchFrame() {
-    if (this.frameObs) return;
-    this.frame = this.containerEl.closest('.markdown-preview-view, .cm-scroller');
     if (!this.frame) return;
-    this.frameSize = `${this.frame.clientWidth}x${this.frame.clientHeight}`;
+    let layout = this.frameLayout();
+    // Observe content as well as the frame so changes above a map update its position.
+    // Apply sizing outside the observer delivery, since the map changes the content height.
     this.frameObs = new ResizeObserver(() => {
-      const size = `${this.frame.clientWidth}x${this.frame.clientHeight}`;
-      if (size === this.frameSize || !this.canvas) return;
-      this.frameSize = size;
-      const sheet = findSheet(this.sheets, this.spec.sheet);
-      if (sheet) this.sizeToFrame(sheet);
-      if (!this.userMoved) this.canvas.fit();
+      if (this.layoutRequest) return;
+      this.layoutRequest = requestAnimationFrame(() => {
+        this.layoutRequest = 0;
+        if (!this.canvas || !this.frame.clientWidth || !this.frame.clientHeight || !this.frame.contains(this.root)) return;
+        if (layout === this.frameLayout()) return;
+        this.sizeToFrame();
+        layout = this.frameLayout();
+        if (this.isAtFit()) this.fitMap();
+        else this.canvas.refresh();
+      });
     });
     this.frameObs.observe(this.frame);
+    const content = this.containerEl.closest('.markdown-preview-sizer, .cm-content');
+    if (content && this.frame.contains(content)) this.frameObs.observe(content);
   }
 
   // The sheet's own height at the block's width, at least MIN_H, at most 70% of the window.
@@ -202,8 +270,11 @@ export class AtlasBlock extends MarkdownRenderChild {
 
   destroyMap() {
     if (this.waiting) { this.waiting.disconnect(); this.waiting = null; }
-    if (this.frameObs) { this.frameObs.disconnect(); this.frameObs = null; this.frame = null; }
+    if (this.frameObs) { this.frameObs.disconnect(); this.frameObs = null; }
+    if (this.layoutRequest) { cancelAnimationFrame(this.layoutRequest); this.layoutRequest = 0; }
     if (this.canvas) { this.canvas.destroy(); this.canvas = null; }
+    this.restoreWidth();
+    this.root.style.removeProperty('height');
     this.mapKey = null;
   }
 
@@ -246,7 +317,6 @@ export class AtlasBlock extends MarkdownRenderChild {
   // A box with steps inside: dive into it. A box without: show its board and glide to it.
   zoomTo(path) {
     if (!this.canvas) return;
-    this.userMoved = true;
     const sheet = findSheet(this.sheets, this.spec.sheet);
     let board = sheet.board, node = null;
     for (const id of path) {
@@ -304,7 +374,6 @@ export class AtlasBlock extends MarkdownRenderChild {
   /* ---------- errors E1 to E3 (E4 is the bar note above) ---------- */
 
   showError(title, message, actions) {
-    this.clearSize();   // an error panel stays in the text column
     this.destroyMap();
     const box = h('div', 'ar-error');
     box.append(h('div', 'ar-error-h', title), h('div', 'ar-error-msg', message));

@@ -14,12 +14,13 @@ test.beforeAll(() => {
   execFileSync(process.execPath, [path.join(PLUGIN, 'esbuild.config.mjs'), '--harness'], { stdio: 'pipe' });
 });
 
-async function open(page) {
+async function open(page, prepare) {
   await page.route('**/__reader.html', (r) => r.fulfill({ contentType: 'text/html', body: readFileSync(path.join(HARNESS, 'page.html'), 'utf8') }));
   await page.route('**/__reader.js', (r) => r.fulfill({ contentType: 'text/javascript', body: readFileSync(path.join(HARNESS, 'out.js'), 'utf8') }));
   await page.route('**/__reader.css', (r) => r.fulfill({ contentType: 'text/css', body: readFileSync(path.join(PLUGIN, 'styles.css'), 'utf8') }));
   await page.goto('/__reader.html');
   await page.waitForFunction(() => window.__ready);
+  if (prepare) await page.evaluate(prepare);
   await page.evaluate(() => { window.__baseline = window.__live.size; return window.__harness.mountAll(); });
   await page.waitForFunction(() => document.querySelectorAll('#block-a .node').length > 0 && document.querySelectorAll('#block-b .node').length > 0);
   await page.waitForFunction(() => window.__harness.children.every((c) => !c.canvas || c.canvas._settled()));
@@ -78,10 +79,13 @@ test.describe('Obsidian reader', () => {
   test('a file change redraws both blocks and keeps each camera', async ({ page }) => {
     await open(page);
     const a = await block(page, 'block-a'), b = await block(page, 'block-b');
+    await page.locator('#block-b .canvas').scrollIntoViewIfNeeded();
+    const initialB = await cam(page, b);
     const box = await page.locator('#block-b .canvas').boundingBox();
     await page.mouse.move(box.x + 30, box.y + box.height - 20); await page.mouse.down();
     await page.mouse.move(box.x + 110, box.y + box.height - 20, { steps: 6 }); await page.mouse.up();
     const camA = await cam(page, a), camB = await cam(page, b);
+    expect(camB).not.toEqual(initialB);
     await page.evaluate(() => {
       const d = JSON.parse(window.__harness.files[window.__harness.DIAGRAM]);
       d.sheets[0].board.nodes[2].title = 'Ship it now';
@@ -107,7 +111,7 @@ test.describe('Obsidian reader', () => {
     await page.evaluate(() => window.__harness.unloadAll());
     expect(await page.evaluate(() => window.__live.size)).toBe(await page.evaluate(() => window.__baseline));
     expect(await page.evaluate(() => window.__harness.app.vault.__handlerCount())).toBe(4);
-    await expect(page.locator('.atlas-reader .node')).toHaveCount(0);
+    await expect(page.locator('.atlas-reader, .atlas-reader-pane')).toHaveCount(0);
     const prevented = await page.evaluate(() => new Promise((res) => {
       const f = document.getElementById('field'); f.focus();
       window.addEventListener('keydown', (e) => setTimeout(() => res(e.defaultPrevented)), { once: true });
@@ -205,6 +209,145 @@ test.describe('Obsidian reader', () => {
     expect(r.notices.join(' ')).toContain('open a note first');
   });
 
+});
+
+test.describe('Obsidian reader layout regressions', () => {
+  test('a short paragraph after a top map remains scrollable', async ({ page }) => {
+    await open(page, () => {
+      document.getElementById('block-f').insertAdjacentHTML('afterend', '<p id="after-map" style="height:80px">Text after the map.</p>');
+    });
+    const layout = await page.locator('#solo').evaluate((frame) => ({
+      bottom: frame.getBoundingClientRect().top + frame.clientTop + frame.clientHeight,
+      overflow: frame.scrollHeight - frame.clientHeight,
+    }));
+    const map = await rootBox(page, 'block-f');
+    near(map.y + map.height, layout.bottom - GUTTER);
+    expect(layout.overflow).toBeGreaterThan(0);
+    await page.locator('#after-map').scrollIntoViewIfNeeded();
+    expect(await page.locator('#solo').evaluate((frame) => frame.scrollTop)).toBeGreaterThan(0);
+  });
+
+  test('the second map resizes when the first map becomes an error panel', async ({ page }) => {
+    await open(page);
+    const frame = await frameBox(page);
+    const lower = await rootBox(page, 'block-b');
+    near(lower.height, frame.height - 2 * GUTTER);
+    await page.evaluate(() => {
+      const { files, DIAGRAM, setFile } = window.__harness;
+      const diagram = JSON.parse(files[DIAGRAM]);
+      diagram.sheets.shift();
+      setFile(JSON.stringify(diagram));
+    });
+    await expect(page.locator('#block-a .ar-error')).toBeVisible();
+    expect((await rootBox(page, 'block-b')).y - frame.top).toBeLessThan(frame.height / 2);
+    await expect.poll(async () => {
+      const second = await rootBox(page, 'block-b');
+      return Math.abs(second.y + second.height - (frame.top + frame.height - GUTTER));
+    }).toBeLessThan(2);
+  });
+
+  test('an empty map click still allows a resize to refit', async ({ page }) => {
+    await open(page);
+    const a = await block(page, 'block-a');
+    const viewport = page.locator('#block-a .canvas');
+    await viewport.click({ position: { x: 16, y: 40 } });
+    const before = await cam(page, a);
+    await page.locator('#note').evaluate((frame) => { frame.style.width = '650px'; });
+    await expect.poll(async () => (await rootBox(page, 'block-a')).width).toBeLessThan(800);
+    const after = await cam(page, a);
+    await page.locator('#block-a .ar-btn', { hasText: 'Fit' }).click();
+    const fitted = await cam(page, a);
+    expect(fitted).not.toEqual(before);
+    expect(after).toEqual(fitted);
+  });
+
+  test('expanding the pane reveals culled cards without moving a panned camera', async ({ page }) => {
+    await open(page, () => { document.getElementById('lp').style.width = '320px'; });
+    const e = await block(page, 'block-e');
+    const viewport = page.locator('#block-e .canvas');
+    await viewport.scrollIntoViewIfNeeded();
+    const box = await viewport.boundingBox();
+    const before = await cam(page, e);
+    for (let i = 0; i < 3; i++) {
+      await page.mouse.move(box.x + 20, box.y + 60);
+      await page.mouse.down();
+      await page.mouse.move(box.x + 245, box.y + 60, { steps: 5 });
+      await page.mouse.up();
+    }
+    const card = viewport.locator('.node').filter({ hasText: 'Live check' });
+    await expect(card).toBeHidden();
+    await expect(card).toHaveCount(1);
+    await page.waitForFunction(() => document.querySelector('#block-e .world').style.willChange === 'auto');
+    const panned = await cam(page, e);
+    expect(panned.x).toBeGreaterThan(before.x + 450);
+    await page.locator('#lp').evaluate((frame) => { frame.style.width = '1100px'; });
+    await expect.poll(async () => (await rootBox(page, 'block-e')).width).toBeGreaterThan(1000);
+    expect(await cam(page, e)).toEqual(panned);
+    await expect(card).toBeVisible();
+  });
+
+  test('a detached Live Preview widget gets its original inline styles back', async ({ page }) => {
+    await open(page, () => {
+      const widget = document.getElementById('block-e');
+      widget.style.setProperty('width', '430px', 'important');
+      widget.style.setProperty('max-width', '70%');
+      widget.style.setProperty('margin-left', '11px');
+      widget.style.setProperty('color', 'red');
+      window.__widgetStyle = widget.getAttribute('style');
+    });
+    const e = await block(page, 'block-e');
+    await expect(page.locator('#block-e')).toHaveCSS('max-width', 'none');
+    await page.locator('#lp').evaluate((frame) => { frame.style.width = '700px'; });
+    await expect.poll(async () => (await rootBox(page, 'block-e')).width).toBeLessThan(800);
+    const expected = await page.evaluate(() => window.__widgetStyle);
+    const restored = await page.evaluate((index) => {
+      const widget = document.getElementById('block-e');
+      widget.remove();
+      window.__harness.children[index].unload();
+      return widget.getAttribute('style');
+    }, e);
+    const properties = (style) => style.split(';').map((property) => property.trim()).filter(Boolean).sort();
+    expect(properties(restored)).toEqual(properties(expected));
+    await expect(page.locator('#lp')).not.toHaveClass(/atlas-reader-pane/);
+    await expect(page.locator('#lp .inline-title')).toBeVisible();
+    await expect(page.locator('#lp .cm-content')).toHaveCSS('padding-bottom', '576px');
+  });
+
+  test('opening the outline leaves its toggle usable in a narrow pane', async ({ page }) => {
+    await open(page, () => { document.getElementById('note').style.width = '240px'; });
+    const toggle = page.locator('#block-a .ar-btn', { hasText: 'Outline' });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    const box = await toggle.boundingBox();
+    expect(await toggle.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), {
+      x: box.x + box.width / 2, y: box.y + box.height / 2,
+    })).toBe(true);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  test('an atlas map changes only its own note title and bottom padding', async ({ page }) => {
+    await open(page, () => {
+      const atlasNote = document.getElementById('solo');
+      const otherNote = (id) => {
+        const note = document.createElement('div');
+        note.className = 'markdown-preview-view';
+        note.id = id;
+        note.innerHTML = '<div class="markdown-preview-sizer" style="padding-bottom:40px"><div class="mod-header"><div class="inline-title">Other note</div></div></div>';
+        return note;
+      };
+      const outer = otherNote('outer-note');
+      atlasNote.before(outer);
+      outer.firstElementChild.append(atlasNote);
+      atlasNote.firstElementChild.append(otherNote('embedded-note'));
+    });
+    await expect(page.locator('#solo > .markdown-preview-sizer > .mod-header > .inline-title')).toBeHidden();
+    await expect(page.locator('#solo > .markdown-preview-sizer')).toHaveCSS('padding-bottom', '0px');
+    for (const id of ['outer-note', 'embedded-note']) {
+      await expect(page.locator(`#${id} > .markdown-preview-sizer > .mod-header > .inline-title`)).toBeVisible();
+      await expect(page.locator(`#${id} > .markdown-preview-sizer`)).toHaveCSS('padding-bottom', '40px');
+    }
+  });
 });
 
 // The owner's ask (2026-12-01): the map fills the whole note pane, not the readable text column.
